@@ -88,7 +88,7 @@ function transmettre(id_contact, { par = null, note = null } = {}) {
       noterAction.run(ficheId, 'creation', texte, aujourdhui(), null, null);
     }
     db.prepare("INSERT INTO acq_transmissions (id_contact, type, par, courtage_fiche_id) VALUES (?, 'MARINE', ?, ?)").run(c.id_contact, par, ficheId);
-    return { ok: true, fiche_id: ficheId, existait };
+    return { ok: true, fiche_id: ficheId, existait, projets, note: note || null };
   })();
 }
 

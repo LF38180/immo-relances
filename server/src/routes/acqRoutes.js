@@ -439,7 +439,11 @@ router.post('/contacts/:id/cloture', acces, (req, res) => {
   if (objet(b.marine).proposee && objet(b.marine).accord) {
     try {
       courtage = require('../utils/acqCourtage').transmettre(c.id_contact, { par: req.moi.nom_complet, note: notes });
-      if (courtage.ok && !courtage.deja) journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'ACQ_TRANSMIS_MARINE', { details: { id_contact: c.id_contact, fiche: courtage.fiche_id, existait: !!courtage.existait } });
+      if (courtage.ok && !courtage.deja) {
+        journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'ACQ_TRANSMIS_MARINE', { details: { id_contact: c.id_contact, fiche: courtage.fiche_id, existait: !!courtage.existait } });
+        // Marine est prévenue par mail. Sans attendre : l'appel est déjà enregistré.
+        require('../utils/alerteMail').prevenirTransmission({ fiche_id: courtage.fiche_id, par: req.moi.nom_complet, projets: courtage.projets, note: courtage.note, existait: !!courtage.existait });
+      }
     } catch (e) { console.error('[acquéreurs] transmission à Marine :', e.message); courtage = { ok: false, motif: 'Transmission impossible, l’administration est prévenue par la liste « À transmettre »' }; }
   }
   res.status(201).json({ id, statut, courtage, nouveaux_projets: creees });
@@ -818,7 +822,10 @@ router.post('/admin/transmettre', admin, (req, res) => {
   if (b.type === 'MARINE') {
     const r = require('../utils/acqCourtage').transmettre(id, { par: req.moi.nom_complet });
     if (!r.ok) return res.status(409).json({ error: r.motif });
-    if (!r.deja) journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'ACQ_TRANSMIS_MARINE', { details: { id_contact: id, fiche: r.fiche_id, existait: !!r.existait } });
+    if (!r.deja) {
+      journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'ACQ_TRANSMIS_MARINE', { details: { id_contact: id, fiche: r.fiche_id, existait: !!r.existait } });
+      require('../utils/alerteMail').prevenirTransmission({ fiche_id: r.fiche_id, par: req.moi.nom_complet, projets: r.projets, note: r.note, existait: !!r.existait });
+    }
     return res.json({ ok: true, courtage: r });
   }
   db.prepare('INSERT INTO acq_transmissions (id_contact, type, par) VALUES (?, ?, ?)').run(id, b.type, req.moi.nom_complet);

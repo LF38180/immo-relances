@@ -144,7 +144,9 @@ app.get('/api/health', (_, res) => {
           liste_hors_mission: db.prepare('SELECT COUNT(*) n FROM acq_hors_mission WHERE leve_le IS NULL').get().n,
           croisement_estimes: require('./utils/acqEstimes').compter(),
           sorties_auto: require('./utils/acqSortiesAuto').etat(),
-          nouveaux_projets_a_creer: require('./utils/acqModelo').creationsEnAttente().length };
+          nouveaux_projets_a_creer: require('./utils/acqModelo').creationsEnAttente().length,
+          alerte_mail_marine: (() => { const e = require('./utils/alerteMail').etat();
+            return { pret: e.pret, manque: e.manque.length, envoyes: e.envoyes, echecs: e.echecs, dernier_envoi: e.dernier_envoi, dernier_echec_le: e.dernier_echec?.le || null }; })() };
       })(),
       // Invitations à la soirée : comptes anonymes, pour vérifier la prod sans compte.
       soiree_invitations: (() => {

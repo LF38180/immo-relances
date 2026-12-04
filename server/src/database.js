@@ -1091,6 +1091,19 @@ db.exec(`
 
 // Transmission à Marine (25/11/2026) : la fiche créée, ou remontée, dans la
 // Mission Courtage. Vide pour les transmissions notées à la main avant cette date.
+// Alertes par mail à Marine (04/12/2026) : le journal de chaque envoi, réussi
+// ou non. Table à part, rien d'existant n'est modifié.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS courtage_alertes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fiche_id INTEGER, type TEXT NOT NULL,
+    destinataire TEXT,
+    statut TEXT NOT NULL CHECK(statut IN ('ENVOYE','ECHEC','NON_CONFIGURE')),
+    erreur TEXT, par TEXT,
+    le TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
 // Soirée : les relances par mail (26/11/2026). Une ligne par personne et par
 // jour de relance. Table à part : l'invitation d'origine n'est pas touchée.
 db.exec(`

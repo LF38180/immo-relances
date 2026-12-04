@@ -84,6 +84,15 @@ const TRANSMISE_A_TRAITER = `(f.categorie = 'acquereurs' AND NOT EXISTS (SELECT 
     AND a.id > COALESCE((SELECT MAX(t.id) FROM courtage_actions t WHERE t.fiche_id = f.id
       AND t.commentaire LIKE 'Transmis par %(Mission Acquéreurs)%'), 0)))`;
 
+// Alerte par mail à Marine : où en est le réglage, et un mail d'essai (admin).
+router.get('/alerte', requireRole('admin'), (req, res) => res.json(require('../utils/alerteMail').etat()));
+router.post('/alerte/essai', requireRole('admin'), async (req, res) => {
+  const u = db.prepare('SELECT prenom, nom FROM users WHERE id = ?').get(req.user.id) || {};
+  const r = await require('../utils/alerteMail').essai(`${u.prenom || ''} ${u.nom || ''}`.trim());
+  if (!r.ok) return res.status(409).json({ error: `Mail d’essai non envoyé : ${r.motif}` });
+  res.json({ ok: true });
+});
+
 // GET /fiches/relances-jour — fiches à relancer aujourd'hui (ou en retard)
 router.get('/fiches/relances-jour', lireSeule, (req, res) => {
   // tri = 'recent' (defaut) | 'ancien' : sens sur la date du message, choisi par Marine.

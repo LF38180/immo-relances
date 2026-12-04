@@ -283,6 +283,15 @@ export default function AdminPage({ onglet = null, partie = null, onVoir = null 
                   <ParamField label="Délai de relance (jours)" cle="courtage_delai_relance_jours" params={params} setParams={setParams} type="number" min={1} />
                   <ParamField label="Tentatives avant Injoignable" cle="courtage_tentatives_max" params={params} setParams={setParams} type="number" min={1} />
                   <ParamField label="Téléphone Marine" cle="courtage_tel_marine" params={params} setParams={setParams} placeholder="06 00 00 00 00" />
+                  {/* L'adresse où Marine est prévenue quand un client lui est transmis. Vide : aucune alerte. */}
+                  <ParamField label="Adresse d’alerte de Marine" cle="courtage_mail_alerte" params={params} setParams={setParams} type="email" placeholder="prenom.nom@exemple.fr" large />
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4" data-alerte-essai>
+                    <span className="sm:w-48 text-sm font-medium text-quai-muted">Alerte par mail</span>
+                    <div className="flex-1 flex flex-wrap items-center gap-2">
+                      <button type="button" className="btn-secondary" onClick={() => api.post('/courtage/alerte/essai').then(() => toast.success('Mail d’essai envoyé')).catch(err => toast.error(err.response?.data?.error || err.messageLisible || 'Envoi impossible', { duration: 9000 }))}>Envoyer un mail d’essai</button>
+                      <span className="text-[11px] text-quai-muted">Enregistrez d’abord l’adresse. Marine reçoit un mail à chaque client transmis pour une simulation.</span>
+                    </div>
+                  </div>
                   <ParamField label="Objet du mail" cle="courtage_mail_objet" params={params} setParams={setParams} large />
                   <div className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
                     <label className="sm:w-48 text-sm font-medium text-quai-muted sm:pt-2">Corps du mail</label>
