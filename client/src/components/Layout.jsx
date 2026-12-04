@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import BoutonSuite from './BoutonSuite'
 import api from '../utils/api'
 import { blocCourant, choisirBloc } from '../utils/blocCourant'
 import { useAuth } from '../hooks/useAuth'
@@ -111,6 +112,7 @@ export default function Layout({ page, onNavigate, children, extraNav = [], nav 
 
         {/* Déconnexion */}
         <div className="p-2 border-t border-white/10">
+          <BoutonSuite etiquette className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white hover:bg-white/10 transition-colors" />
           <button
             onClick={logout}
             aria-label="Déconnexion"
@@ -139,6 +141,7 @@ export default function Layout({ page, onNavigate, children, extraNav = [], nav 
             )}
             {/* La personne connectée, à droite, comme dans les espaces de mission. */}
             <Personne user={user} sombre className={`hidden ${blocs.length > 1 ? 'lg:inline-flex' : 'md:inline-flex'}`} />
+            <BoutonSuite className="md:hidden min-w-[2.75rem] min-h-[2.75rem] grid place-items-center [&>span]:border [&>span]:border-quai-border" />
             <button onClick={logout} aria-label="Déconnexion"
               className="md:hidden text-quai-muted hover:text-quai-navy min-w-[2.75rem] min-h-[2.75rem] grid place-items-center">
               <Icon name="log-out" size="md" />

@@ -1,4 +1,5 @@
 import Icon from './ui/Icon'
+import BoutonSuite from './BoutonSuite'
 
 // La personne connectée, discrètement : ses initiales et son nom. La même
 // pastille dans tous les espaces (missions, menu de l'agence), pour que
@@ -43,6 +44,7 @@ export default function EnTeteMission({ mission, user, onRetour, libelleRetour =
             <Icon name="arrow-left" size="sm" /> {libelleRetour}
           </button>
         )}
+        <BoutonSuite className="p-2 min-w-[2.75rem] min-h-[2.75rem] inline-flex items-center justify-center opacity-80 hover:opacity-100" />
         {logout && (
           <button onClick={logout} className="text-white/60 hover:text-white p-2 min-w-[2.75rem] min-h-[2.75rem] inline-flex items-center justify-center" aria-label="Déconnexion" title="Déconnexion">
             <Icon name="log-out" size="sm" />

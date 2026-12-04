@@ -23,6 +23,8 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 app.use('/api/auth', require('./routes/authRoutes'));
+// La porte d'entrée d'ImmoLaSuite (inactive tant que SUITE_SECRET n'est pas défini).
+app.use('/api/suite', require('./routes/suiteRoutes'));
 app.use('/api/contacts', require('./routes/contactRoutes'));
 app.use('/api/relances', require('./routes/relanceRoutes'));
 app.use('/api/scripts', require('./routes/scriptRoutes'));

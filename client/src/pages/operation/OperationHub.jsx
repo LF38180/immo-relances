@@ -1,4 +1,5 @@
 import { useState, useEffect, lazy, Suspense } from 'react'
+import BoutonSuite from '../../components/BoutonSuite'
 import api from '../../utils/api'
 import { useAuth } from '../../hooks/useAuth'
 import Icon from '../../components/ui/Icon'
@@ -110,6 +111,7 @@ export default function OperationHub({ onRetour }) {
             <Icon name="arrow-left" size="sm" /> Mon espace
           </button>
         )}
+        <BoutonSuite className="p-2 min-w-[2.75rem] min-h-[2.75rem] inline-flex items-center justify-center opacity-80 hover:opacity-100" />
         <button onClick={logout} className="text-white/60 hover:text-white p-2 min-w-[2.75rem] min-h-[2.75rem] inline-flex items-center justify-center" aria-label="Déconnexion">
           <Icon name="log-out" size="sm" />
         </button>
