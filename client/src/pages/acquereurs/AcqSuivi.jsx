@@ -9,7 +9,7 @@ const ilYa = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return j
 const lundi = () => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return jourLocal(d) }
 const DEBUT = '2000-01-01'
 const ISSUES = [['JOINT', 'Joints', 'bg-emerald-500'], ['A_RAPPELER', 'À rappeler', 'bg-amber-400'], ['REPONDEUR', 'Répondeur', 'bg-quai-taupe'],
-  ['PAS_DE_REPONSE', 'Pas de réponse', 'bg-quai-border'], ['SMS', 'SMS envoyés', 'bg-quai-gold'], ['MAIL', 'Mails envoyés', 'bg-quai-gold'],
+  ['PAS_DE_REPONSE', 'Pas de réponse', 'bg-quai-border'], ['SMS', 'SMS envoyés', 'bg-quai-gold'], ['MAIL', 'E-mails envoyés', 'bg-quai-gold'],
   ['FAUX_NUMERO', 'Faux numéro', 'bg-red-300'], ['ERREUR_IDENTITE', 'Pas la bonne personne', 'bg-red-300'], ['DECEDE', 'Décédé', 'bg-red-300'],
   ['NE_PLUS_CONTACTER', 'Ne plus contacter', 'bg-red-500']]
 

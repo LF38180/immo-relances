@@ -57,7 +57,7 @@ const LISTES = [
   { id: 'invites', label: 'Personnes invitées', f: l => l.statut === 'INVITE' },
   { id: 'confirmer', label: 'À confirmer', f: l => l.a_confirmer },
   { id: 'tel', label: 'À inviter par téléphone ou SMS', f: l => PAR_TEL(l) },
-  { id: 'erreurs', label: 'Mails revenus en erreur', f: l => !!l.erreur_mail },
+  { id: 'erreurs', label: 'E-mails revenus en erreur', f: l => !!l.erreur_mail },
   { id: 'meme', label: 'Même adresse qu’une autre fiche', f: l => l.statut === 'MEME_EMAIL' },
   { id: 'exclus', label: 'Pas d’invitation', f: l => l.statut === 'EXCLU' },
 ]
@@ -342,7 +342,7 @@ export default function SoireePage() {
         <div className="bg-white border border-quai-border rounded-xl p-3" data-erreurs>
           <div className="flex flex-wrap items-center gap-3">
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-quai-navy">Mails revenus en erreur</div>
+              <div className="text-sm font-semibold text-quai-navy">E-mails revenus en erreur</div>
               <div className="text-[12px] text-quai-muted leading-snug">
                 Un fichier avec les colonnes email, motif, definitif. Ces personnes repassent « à inviter par téléphone ou SMS ».
                 {c.adresses_en_erreur > 0 && <> {c.adresses_en_erreur} adresse{s(c.adresses_en_erreur)} enregistrée{s(c.adresses_en_erreur)}.</>}
@@ -503,7 +503,7 @@ function detailSansReponses(l, motifs) {
   if (l.statut === 'EXCLU') return motifs[l.motif] + (l.oui ? ' · avait dit oui à la soirée' : '')
   if (l.statut === 'MAIL_EN_ERREUR') {
     const e = l.erreur_mail
-    return `Mail revenu en erreur (${e.email}) : ${e.motif.toLowerCase()}`
+    return `E-mail revenu en erreur (${e.email}) : ${e.motif.toLowerCase()}`
       + (e.envoi ? ` · envoi du ${dateFr(e.envoi.envoye_le)}, vague ${e.envoi.vague}` : ' · pas encore envoyé') + ` · ${TYPE[l.type].toLowerCase()}`
   }
   if (l.statut === 'STOP_MAIL') return `Stop mail · ${TYPE[l.type].toLowerCase()}`

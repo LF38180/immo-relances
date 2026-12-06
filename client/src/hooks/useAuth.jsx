@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect } from 'react'
-import api from '../utils/api'
+import api, { adresseSuite } from '../utils/api'
 
 const AuthContext = createContext(null)
 
@@ -12,6 +12,8 @@ export function AuthProvider({ children }) {
   const login = async (email, password) => {
     const { data } = await api.post('/auth/login', { email, password })
     try { sessionStorage.removeItem('bloc-courant') } catch { /* rien */ }
+    // Connexion directe, par la page d'ici : on n'est pas entré par ImmoLaSuite.
+    try { localStorage.removeItem('par-suite') } catch { /* rien */ }
     localStorage.setItem('token', data.token)
     localStorage.setItem('user', JSON.stringify(data.user))
     setUser(data.user)
@@ -23,6 +25,14 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('token')
     localStorage.removeItem('user')
     setUser(null)
+    // Entré par ImmoLaSuite : se déconnecter d'ici ferme aussi ImmoLaSuite.
+    let parSuite = false
+    try { parSuite = localStorage.getItem('par-suite') === '1' } catch { /* rien */ }
+    if (parSuite) adresseSuite().then(u => {
+      if (!u) return
+      try { localStorage.removeItem('par-suite') } catch { /* rien */ }
+      window.location.assign(u + '/?sortir=1')
+    })
   }
 
   // Met à jour le user courant (état + localStorage) — ex. après changement de mot de passe.

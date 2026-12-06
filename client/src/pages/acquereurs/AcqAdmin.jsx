@@ -60,7 +60,7 @@ const messageRetour = (d) => {
 }
 const lireFichier = (f) => new Promise((ok, ko) => { const l = new FileReader(); l.onload = () => ok(l.result); l.onerror = ko; l.readAsText(f, 'utf-8') })
 
-// Qui a la mission : se coche dans Immo Relances › Administration ›
+// Qui a la mission : se coche dans ImmoRelances › Administration ›
 // Utilisateurs, avec les autres réglages du compte. Ici, on ne fait que lire.
 function Acces({ users, onUtilisateurs }) {
   const avec = users.filter(u => u.acces_acquereurs)

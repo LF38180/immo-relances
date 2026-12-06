@@ -16,7 +16,7 @@ router.post('/login', (req, res) => {
   // cohérent.
   const user = db.prepare('SELECT * FROM users WHERE email = ? AND actif = 1').get(email.toLowerCase().trim());
   if (!user || !bcrypt.compareSync(String(password).trim(), user.password)) {
-    return res.status(401).json({ error: 'Email ou mot de passe incorrect' });
+    return res.status(401).json({ error: 'Adresse e-mail ou mot de passe incorrect' });
   }
 
   db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(new Date().toISOString(), user.id);

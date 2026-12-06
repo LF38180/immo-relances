@@ -37,7 +37,7 @@ const TYPES_ACTION = {
   relance: 'Relance',
   pas_de_reponse: 'Pas de réponse',
   trop_tot: 'Trop tôt',
-  mail_propose: 'Mail proposé',
+  mail_propose: 'E-mail proposé',
   statut: 'Changement de statut',
 }
 
@@ -560,7 +560,7 @@ function FicheCard({ fiche, onRefresh, onOpenDetail, montrerRelance = false }) {
   // Etape 2 : Marine confirme l'envoi -> la fiche sort de la liste, relance a J+7.
   const confirmerEnvoi = () => run(async () => {
     await api.post(`/courtage/fiches/${fiche.id}/mail-propose`)
-    toast.success('Mail enregistré — relance dans 7 jours')
+    toast.success('E-mail enregistré — relance dans 7 jours')
     setMailOuvert(false)
     setInjoignable(null)
     onRefresh()
@@ -848,7 +848,7 @@ function DetailFicheModal({ ficheId, onClose, onSaved }) {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
             {fiche.telephone && <div><span className="text-quai-muted">Téléphone : </span><a className="font-medium text-quai-navy" href={`tel:${fiche.telephone}`}>{fiche.telephone}</a></div>}
-            {fiche.mail && <div><span className="text-quai-muted">Email : </span><span className="font-medium text-quai-navy">{fiche.mail}</span></div>}
+            {fiche.mail && <div><span className="text-quai-muted">E-mail : </span><span className="font-medium text-quai-navy">{fiche.mail}</span></div>}
             {fiche.montant_projet && <div><span className="text-quai-muted">Montant du projet : </span><span className="font-medium text-quai-navy">{fiche.montant_projet}</span></div>}
             {fiche.reference_bien && <div><span className="text-quai-muted">Référence bien : </span><span className="font-medium text-quai-navy">{fiche.reference_bien}</span></div>}
             {fiche.date_contact && <div><span className="text-quai-muted">Date de la simulation : </span><span className="font-medium text-quai-navy">{formatDateFr(fiche.date_contact)}</span></div>}
@@ -971,7 +971,7 @@ function NouvelleFicheModal({ onClose, onCreated }) {
           <input className="input" type="tel" value={form.telephone} onChange={set('telephone')} />
         </div>
         <div>
-          <label className="block text-xs font-medium text-quai-muted mb-1">Email</label>
+          <label className="block text-xs font-medium text-quai-muted mb-1">E-mail</label>
           <input className="input" type="email" value={form.mail} onChange={set('mail')} />
         </div>
         <div>

@@ -96,7 +96,7 @@ export default function ScriptsPage() {
               </Suspense>
             </div>
             <div className="flex gap-2">
-              <button onClick={save} className="btn-primary btn-sm">Sauvegarder</button>
+              <button onClick={save} className="btn-primary btn-sm">Enregistrer</button>
               <button onClick={() => setShowNew(false)} className="btn-secondary btn-sm">Annuler</button>
             </div>
           </div>

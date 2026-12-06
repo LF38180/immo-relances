@@ -7,6 +7,14 @@ import { ajouterBloc } from './blocCourant'
 // « Passer » — et perdait sa saisie.
 const api = axios.create({ baseURL: '/api', timeout: 15000 })
 
+// Où se trouve ImmoLaSuite, la porte d'entrée commune (null si l'appli n'y est
+// pas reliée). Demandé une seule fois.
+let memoSuite = null
+export const adresseSuite = () => memoSuite || (memoSuite = api.get('/suite/config').then(r => r.data?.url || null).catch(() => null))
+// Le témoin posé à l'arrivée depuis ImmoLaSuite : sortir d'ici ferme alors tout.
+const parSuite = () => { try { return localStorage.getItem('par-suite') === '1' } catch { return false } }
+let renvoiSuite = false
+
 api.interceptors.request.use(config => {
   const token = localStorage.getItem('token')
   if (token) config.headers.Authorization = `Bearer ${token}`
@@ -26,7 +34,7 @@ function messageLisible(err) {
   if (s === 401) return 'Session expirée. Reconnectez-vous.'
   if (s === 403) return 'Accès refusé.'
   if (s === 404) return 'Introuvable.'
-  if (s >= 500) return 'Le serveur a rencontré une erreur. Réessayez ; si cela recommence, prévenez Loïck.'
+  if (s >= 500) return 'Le serveur a rencontré une erreur. Réessayez ; si cela recommence, prévenez votre responsable.'
   return 'Erreur inattendue.'
 }
 
@@ -42,7 +50,16 @@ api.interceptors.response.use(
     if (err.response?.status === 401 && !url.startsWith('/auth/')) {
       localStorage.removeItem('token')
       localStorage.removeItem('user')
-      window.location.href = '/login'
+      if (!parSuite()) window.location.href = '/login'
+      else if (!renvoiSuite) {
+        // Entré par ImmoLaSuite : c'est elle qui redemande la connexion.
+        renvoiSuite = true
+        adresseSuite().then(u => {
+          if (!u) { window.location.href = '/login'; return }
+          try { localStorage.removeItem('par-suite') } catch { /* rien */ }
+          window.location.assign(u + '/?motif=expire')
+        })
+      }
     }
     return Promise.reject(err)
   }

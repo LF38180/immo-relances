@@ -75,9 +75,9 @@ function AppConnecte({ user, page, setPage }) {
   if (!acces || !acq) return <div className="min-h-screen flex"><ChargementPage /></div>
 
   // Règle de Loïck (18/11) : l'écran de choix ne propose que DEUX choses,
-  // l'opération anciens clients (tant que la personne y participe) et Immo
-  // Relances. Les missions « fichier » (Fichier Estimés, Fichier Acquéreurs,
-  // courtage) vivent dans Immo Relances. Une personne qui n'a qu'un seul
+  // l'opération anciens clients (tant que la personne y participe) et
+  // ImmoRelances. Les missions « fichier » (Fichier Estimés, Fichier Acquéreurs,
+  // courtage) vivent dans ImmoRelances. Une personne qui n'a qu'un seul
   // module ouvert y va directement, sans écran de choix.
   // L'admin a son propre espace, rangé par mission : accueil, trois missions,
   // l'opération en quatrième carte tant qu'elle dure. Pas d'écran de choix.
@@ -93,8 +93,8 @@ function AppConnecte({ user, page, setPage }) {
 
   const espaceAcq = !!acq.acces
   const espaceHabituel = user.role === 'courtage' ? 'courtage' : 'agence'
-  // Ce que « Immo Relances » ouvre pour cette personne. Un conseiller n'a pas
-  // accès au cœur des relances : son Immo Relances, c'est sa mission fichier.
+  // Ce que « ImmoRelances » ouvre pour cette personne. Un conseiller n'a pas
+  // accès au cœur des relances : son ImmoRelances, c'est sa mission fichier.
   const immoRelances = user.role === 'conseiller'
     ? (espaceAcq ? 'acquereurs' : null)
     : espaceHabituel
@@ -125,16 +125,16 @@ function AppConnecte({ user, page, setPage }) {
     )
   }
 
-  // Deux modules : l'opération et Immo Relances. On demande, une fois par session.
+  // Deux modules : l'opération et ImmoRelances. On demande, une fois par session.
   const second = immoRelances === 'courtage'
     ? { id: 'immo', titre: 'Mon espace courtage', aide: 'Vos fiches de courtage, comme d’habitude', image: '/marque/mission-courtage-carre-bleu.png' }
     : immoRelances === 'acquereurs'
-      ? { id: 'immo', titre: 'Immo Relances', aide: `Mission Acquéreurs · ${acq.contacts} personne${acq.contacts > 1 ? 's' : ''}`, image: '/marque/mission-acquereurs-carre-bleu.png' }
+      ? { id: 'immo', titre: 'ImmoRelances', aide: `Mission Acquéreurs · ${acq.contacts} personne${acq.contacts > 1 ? 's' : ''}`, image: '/marque/mission-acquereurs-carre-bleu.png' }
       : user.role === 'admin'
-        ? { id: 'immo', titre: 'Immo Relances', aide: 'Tableau de bord, contacts, supervision, administration', image: '/marque/immorelances-carre-bleu.png' }
+        ? { id: 'immo', titre: 'ImmoRelances', aide: 'Tableau de bord, contacts, supervision, administration', image: '/marque/immorelances-carre-bleu.png' }
         : user.role === 'manager'
-          ? { id: 'immo', titre: 'Immo Relances', aide: 'Tableau de bord et supervision de l’agence', image: '/marque/immorelances-carre-bleu.png' }
-          : { id: 'immo', titre: 'Immo Relances', aide: espaceAcq ? 'Vos relances et la Mission Acquéreurs' : 'Vos sessions d’appels habituelles', image: '/marque/immorelances-carre-bleu.png' }
+          ? { id: 'immo', titre: 'ImmoRelances', aide: 'Tableau de bord et supervision de l’agence', image: '/marque/immorelances-carre-bleu.png' }
+          : { id: 'immo', titre: 'ImmoRelances', aide: espaceAcq ? 'Vos relances et la Mission Acquéreurs' : 'Vos sessions d’appels habituelles', image: '/marque/immorelances-carre-bleu.png' }
 
   const aideOperation = acces.pilote && acces.fiches > 0
     ? `${acces.fiches} personne${acces.fiches > 1 ? 's' : ''} à rappeler, et le suivi de l’équipe`
@@ -182,12 +182,12 @@ function EspaceCourtage({ onRetour }) {
 // L'espace habituel de l'agence, inchangé lui aussi.
 function EspaceAgence({ page, setPage, onRetour, acq }) {
   // Fichier Acquéreurs ouvert depuis le menu : l'espace complet, avec un
-  // retour vers Immo Relances.
+  // retour vers ImmoRelances.
   if (page === 'acquereurs' && acq) {
     return (
       <ErrorBoundary>
         <Suspense fallback={<div className="min-h-screen flex"><ChargementPage /></div>}>
-          <AcqHub onRetour={() => setPage('dashboard')} libelleRetour="Immo Relances" />
+          <AcqHub onRetour={() => setPage('dashboard')} libelleRetour="ImmoRelances" />
         </Suspense>
       </ErrorBoundary>
     )
@@ -255,10 +255,10 @@ function SansFiche({ prenom }) {
     <div className="min-h-screen bg-quai-light flex items-center justify-center p-4">
       <div className="bg-white border border-quai-border rounded-xl p-6 max-w-md w-full text-center">
         <img src="/operation/sceau-badge.png" alt="" className="w-16 h-16 rounded mx-auto mb-3" />
-        <h1 className="text-xl font-display font-bold text-quai-navy">Bonjour {prenom}</h1>
+        <h1 className="text-2xl font-display font-semibold text-quai-navy">Bonjour {prenom}</h1>
         <p className="text-sm text-quai-muted mt-2 leading-snug">
           Aucune fiche ne t’est attribuée pour l’instant. Ce n’est pas une erreur de ta part :
-          la répartition est en cours. Vois avec Loïck, puis reviens ici.
+          la répartition est en cours. Vois avec ton responsable, puis reviens ici.
         </p>
         <div className="flex gap-2 justify-center mt-5">
           <button onClick={() => window.location.reload()} className="btn-primary min-h-[3rem] px-5">Réessayer</button>

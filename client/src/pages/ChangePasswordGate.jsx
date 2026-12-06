@@ -77,7 +77,7 @@ export default function ChangePasswordGate() {
             </div>
           )}
           <button type="submit" disabled={submitting} className="btn-primary w-full">
-            {submitting ? 'Enregistrement…' : 'Valider le nouveau mot de passe'}
+            {submitting ? 'Enregistrement…' : 'Enregistrer le nouveau mot de passe'}
           </button>
         </form>
         <button onClick={logout} className="mt-4 text-xs text-quai-muted hover:text-quai-navy inline-flex items-center gap-1.5">

@@ -25,7 +25,7 @@ const FIN_VALIDE = [['ACCORD', 'Oui, accord de principe bancaire'], ['SIMULATION
 // Troisième valeur : la teinte une fois choisie (vert = joint, rouge = refus).
 const ISSUES = [['JOINT', 'Joint', 'emerald'], ['REPONDEUR', 'Répondeur'], ['PAS_DE_REPONSE', 'Pas de réponse'], ['A_RAPPELER', 'À rappeler'],
   ['FAUX_NUMERO', 'Faux numéro'], ['ERREUR_IDENTITE', 'Pas la bonne personne'], ['DECEDE', 'Décédé'],
-  ['REFUS_FERME', 'Refus — ne plus appeler', 'red'], ['SMS', 'SMS envoyé'], ['MAIL', 'Mail envoyé']]
+  ['REFUS_FERME', 'Refus — ne plus appeler', 'red'], ['SMS', 'SMS envoyé'], ['MAIL', 'E-mail envoyé']]
 const TENTATIVES = ['REPONDEUR', 'PAS_DE_REPONSE', 'SMS', 'MAIL', 'FAUX_NUMERO']
 // Joint : la suite donnée au projet.
 const STATUTS = [['REQUALIFIE', 'Requalifié'], ['A_RAPPELER', 'À rappeler'], ['EN_PAUSE', 'En pause'], ['ABANDONNE', 'Abandonné'], ['DEJA_ACHETE', 'Déjà acheté']]
@@ -348,7 +348,7 @@ export default function AcqAppel({ id, position, onSuivant, onRetour, onPasser, 
         sms: foulee || undefined, texte: canal !== 'APPEL' || foulee ? (s.texte || '').trim() || null : null })
       if ((canal === 'SMS' || foulee) && (s.texte || '').trim()) { try { localStorage.setItem(CLE_DERNIER_SMS, s.texte.trim()) } catch { /* stockage indisponible */ } }
       effacerBrouillon(id)
-      toast.success(canal === 'SMS' ? 'SMS noté' : canal === 'MAIL' ? 'Mail noté' : issue === 'FAUX_NUMERO' ? 'Faux numéro noté' : foulee ? 'Tentative et SMS notés' : 'Tentative notée')
+      toast.success(canal === 'SMS' ? 'SMS noté' : canal === 'MAIL' ? 'E-mail noté' : issue === 'FAUX_NUMERO' ? 'Faux numéro noté' : foulee ? 'Tentative et SMS notés' : 'Tentative notée')
       onSuivant()
     } catch (e) { toast.error(e.messageLisible || e.message) } finally { setEnvoi(false) }
   }

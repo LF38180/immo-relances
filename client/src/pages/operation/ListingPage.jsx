@@ -493,7 +493,7 @@ function Ligne({ l, ouverte, onBasculer, conseillers, onCorrige, onAppeler }) {
             : l.courrier_etat?.toLowerCase().replace(/_/g, ' ')}`} />
           <Info label="Bien" v={[l.bien_type, l.bien_commune].filter(Boolean).join(' · ')} />
           <Info label="Téléphone" v={l.tel_portable || l.tel_fixe} />
-          <Info label="Mail" v={l.email} />
+          <Info label="E-mail" v={l.email} />
           {l.derniere_issue && (
             <Info label="Dernier appel"
               v={`${l.derniere_issue.toLowerCase().replace(/_/g, ' ')}${l.dernier_par ? ` — ${l.dernier_par}` : ''}`} />

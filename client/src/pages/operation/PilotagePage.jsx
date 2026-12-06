@@ -96,7 +96,7 @@ export default function PilotagePage({ onAppeler, onVoir }) {
         {d.modelo && (
           <div className="flex flex-wrap items-center gap-2 bg-white border border-quai-border rounded-xl px-4 py-3">
             <div className="flex-1 min-w-[12rem]">
-              <div className="text-sm font-semibold text-quai-navy">Mail récap aux agents</div>
+              <div className="text-sm font-semibold text-quai-navy">E-mail récap aux agents</div>
               <div className="text-xs text-quai-muted">Les chiffres du jour, mis en page. Ouvrez-le, sélectionnez tout, copiez, collez dans votre mail.</div>
             </div>
             <button onClick={ouvrirMailRecap}

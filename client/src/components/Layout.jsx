@@ -68,15 +68,6 @@ export default function Layout({ page, onNavigate, children, extraNav = [], nav 
           </button>
         </div>
 
-        {/* Utilisateur */}
-        {!collapsed && (
-          <div className="px-4 py-3 border-b border-white/10">
-            <div className="text-white/50 text-xs uppercase tracking-wider mb-1">Connecté en tant que</div>
-            <div className="text-white font-semibold text-sm">{user?.prenom} {user?.nom}</div>
-            <div className="text-quai-gold text-xs capitalize">{user?.role}</div>
-          </div>
-        )}
-
         {/* Navigation */}
         <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
           {menu.map(item => item.section ? (
@@ -110,16 +101,19 @@ export default function Layout({ page, onNavigate, children, extraNav = [], nav 
           ))}
         </nav>
 
-        {/* Déconnexion */}
+        {/* Retour à ImmoLaSuite, puis déconnexion */}
         <div className="p-2 border-t border-white/10">
-          <BoutonSuite etiquette className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white hover:bg-white/10 transition-colors" />
+          <div className={`mb-1 flex empty:hidden ${collapsed ? 'justify-center' : 'px-1'}`}>
+            <BoutonSuite reduit={collapsed} />
+          </div>
           <button
             onClick={logout}
-            aria-label="Déconnexion"
+            aria-label="Se déconnecter"
+            title="Se déconnecter"
             className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white hover:bg-white/10 transition-colors focus-visible:outline-2 focus-visible:outline-white"
           >
             <Icon name="log-out" size="md" />
-            {!collapsed && <span>Déconnexion</span>}
+            {!collapsed && <span>Se déconnecter</span>}
           </button>
         </div>
       </aside>
@@ -141,8 +135,8 @@ export default function Layout({ page, onNavigate, children, extraNav = [], nav 
             )}
             {/* La personne connectée, à droite, comme dans les espaces de mission. */}
             <Personne user={user} sombre className={`hidden ${blocs.length > 1 ? 'lg:inline-flex' : 'md:inline-flex'}`} />
-            <BoutonSuite className="md:hidden min-w-[2.75rem] min-h-[2.75rem] grid place-items-center [&>span]:border [&>span]:border-quai-border" />
-            <button onClick={logout} aria-label="Déconnexion"
+            <BoutonSuite clair className="md:hidden min-w-[2.75rem] min-h-[2.75rem]" />
+            <button onClick={logout} aria-label="Se déconnecter" title="Se déconnecter"
               className="md:hidden text-quai-muted hover:text-quai-navy min-w-[2.75rem] min-h-[2.75rem] grid place-items-center">
               <Icon name="log-out" size="md" />
             </button>

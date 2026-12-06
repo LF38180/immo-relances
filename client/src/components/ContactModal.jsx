@@ -134,7 +134,7 @@ export default function ContactModal({ contact, onClose, onSaved, onNoteAjoutee 
             <Field label="Nom *" value={form.nom} onChange={v => set('nom', v)} autoComplete="family-name" />
             <Field label="Téléphone" value={form.telephone} onChange={v => set('telephone', v)} type="tel" autoComplete="tel" />
             <Field label="Téléphone 2" value={form.telephone2} onChange={v => set('telephone2', v)} type="tel" />
-            <Field label="Email" value={form.email} onChange={v => set('email', v)} type="email" className="col-span-2" autoComplete="email" />
+            <Field label="E-mail" value={form.email} onChange={v => set('email', v)} type="email" className="col-span-2" autoComplete="email" />
             <Field label="Adresse" value={form.adresse} onChange={v => set('adresse', v)} className="col-span-2" />
             <Field label="Code postal" value={form.code_postal} onChange={v => set('code_postal', v)} />
             <Field label="Ville" value={form.ville} onChange={v => set('ville', v)} />

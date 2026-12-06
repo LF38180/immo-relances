@@ -24,8 +24,8 @@ const NOMS = { estimes: 'Mission Estimés', acquereurs: 'Mission Acquéreurs', c
 export default function EnTeteMission({ mission, user, onRetour, libelleRetour = 'Mon espace', logout, collant = false, largeur = '', children = null, actions = null, aide = null }) {
   return (
     <header className={`bg-quai-navy text-white shrink-0 ${collant ? 'sticky top-0 z-30' : ''}`} style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}>
-      <div className={`px-3 pb-2 flex items-center gap-2 ${largeur}`}>
-        <img src={`/marque/mission-${mission}-long-clair.png`} alt={NOMS[mission]} className="h-8 w-auto shrink-0" />
+      <div className={`px-3 pb-2 min-h-[56px] flex items-center gap-2 ${largeur}`}>
+        <img src={`/marque/mission-${mission}-long-clair.png`} alt={NOMS[mission]} className="h-[34px] w-auto shrink-0" />
         <h1 className="sr-only">{NOMS[mission]}</h1>
         {/* `children` : une mention à côté du logo (la pastille « Démonstration »). */}
         {children}
@@ -44,9 +44,9 @@ export default function EnTeteMission({ mission, user, onRetour, libelleRetour =
             <Icon name="arrow-left" size="sm" /> {libelleRetour}
           </button>
         )}
-        <BoutonSuite className="p-2 min-w-[2.75rem] min-h-[2.75rem] inline-flex items-center justify-center opacity-80 hover:opacity-100" />
+        <BoutonSuite reduitMobile />
         {logout && (
-          <button onClick={logout} className="text-white/60 hover:text-white p-2 min-w-[2.75rem] min-h-[2.75rem] inline-flex items-center justify-center" aria-label="Déconnexion" title="Déconnexion">
+          <button onClick={logout} className="text-white/60 hover:text-white p-2 min-w-[2.75rem] min-h-[2.75rem] inline-flex items-center justify-center" aria-label="Se déconnecter" title="Se déconnecter">
             <Icon name="log-out" size="sm" />
           </button>
         )}

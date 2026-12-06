@@ -90,7 +90,7 @@ export default function AdminPage({ onglet = null, partie = null, onVoir = null 
       api.get('/admin/users').then(r => setUsers(r.data))
       setShowNewUser(false)
       setNewUser({ nom: '', prenom: '', email: '', password: '', role: 'agent' })
-    } catch { toast.error('Erreur (email déjà utilisé ?)') }
+    } catch { toast.error('Erreur (e-mail déjà utilisé ?)') }
   }
 
   // Un agent qui oublie le mot de passe qu'il vient de choisir : l'admin lui en
@@ -157,7 +157,7 @@ export default function AdminPage({ onglet = null, partie = null, onVoir = null 
               <div className="card mb-4 border-2 border-quai-gold/40">
                 <h3 className="font-medium text-quai-navy mb-3">Créer un utilisateur</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-                  {[['Prénom','prenom'],['Nom','nom'],['Email','email'],['Mot de passe','password']].map(([l, k]) => (
+                  {[['Prénom','prenom'],['Nom','nom'],['E-mail','email'],['Mot de passe','password']].map(([l, k]) => (
                     <div key={k}>
                       <label className="block text-xs font-medium text-quai-muted mb-1">{l}</label>
                       <input type={k === 'password' ? 'password' : 'text'} className="input"
@@ -186,7 +186,7 @@ export default function AdminPage({ onglet = null, partie = null, onVoir = null 
               <table className="w-full text-sm">
                 <thead className="bg-quai-light">
                   <tr>
-                    {[['nom', 'Nom'], ['email', 'Email'], ['role', 'Rôle'], ['connexion', 'Dernière connexion'], ['statut', 'Statut']].map(([cle, libelle]) => (
+                    {[['nom', 'Nom'], ['email', 'E-mail'], ['role', 'Rôle'], ['connexion', 'Dernière connexion'], ['statut', 'Statut']].map(([cle, libelle]) => (
                       <th key={cle} className="text-left text-xs font-medium text-quai-muted px-4 py-1" aria-sort={tri.cle === cle ? (tri.sens > 0 ? 'ascending' : 'descending') : 'none'}>
                         <button onClick={() => trierPar(cle)} title={`Trier par ${libelle.toLowerCase()}`}
                           className={`inline-flex items-center gap-1 min-h-[2.25rem] hover:text-quai-navy ${tri.cle === cle ? 'text-quai-navy font-semibold' : ''}`}>
@@ -272,7 +272,7 @@ export default function AdminPage({ onglet = null, partie = null, onVoir = null 
               ))}
               <hr className="border-quai-border" />
               <ParamField label="Délai avant recontact (jours)" cle="delai_recontact_jours" params={params} setParams={setParams} type="number" />
-              <button onClick={saveParams} className="btn-primary">Sauvegarder les paramètres</button>
+              <button onClick={saveParams} className="btn-primary">Enregistrer les paramètres</button>
             </div>
             </div>
 
@@ -288,7 +288,7 @@ export default function AdminPage({ onglet = null, partie = null, onVoir = null 
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4" data-alerte-essai>
                     <span className="sm:w-48 text-sm font-medium text-quai-muted">Alerte par mail</span>
                     <div className="flex-1 flex flex-wrap items-center gap-2">
-                      <button type="button" className="btn-secondary" onClick={() => api.post('/courtage/alerte/essai').then(() => toast.success('Mail d’essai envoyé')).catch(err => toast.error(err.response?.data?.error || err.messageLisible || 'Envoi impossible', { duration: 9000 }))}>Envoyer un mail d’essai</button>
+                      <button type="button" className="btn-secondary" onClick={() => api.post('/courtage/alerte/essai').then(() => toast.success('E-mail d’essai envoyé')).catch(err => toast.error(err.response?.data?.error || err.messageLisible || 'Envoi impossible', { duration: 9000 }))}>Envoyer un mail d’essai</button>
                       <span className="text-[11px] text-quai-muted">Enregistrez d’abord l’adresse. Marine reçoit un mail à chaque client transmis pour une simulation.</span>
                     </div>
                   </div>
@@ -323,7 +323,7 @@ export default function AdminPage({ onglet = null, partie = null, onVoir = null 
                   <p className="text-xs text-quai-muted">
                     Un lead n'est proposé qu'après la latence de sa catégorie, comptée depuis la date du message.
                   </p>
-                  <button onClick={saveParams} className="btn-primary">Sauvegarder les paramètres courtage</button>
+                  <button onClick={saveParams} className="btn-primary">Enregistrer les paramètres courtage</button>
                 </div>
               </>
             )}
@@ -349,8 +349,8 @@ export default function AdminPage({ onglet = null, partie = null, onVoir = null 
               <div className="flex items-start gap-3 mb-3">
                 <Icon name="alert-triangle" size="md" className="text-red-600 flex-shrink-0 mt-0.5" />
                 <div>
-                  <h3 className="font-medium text-quai-navy">Effacer tous les contacts du module relances</h3>
-                  <p className="text-sm text-quai-muted">Envoie à la corbeille la totalité des contacts d’Immo Relances, tous fichiers confondus. Utile avant un ré-import propre.
+                  <h3 className="font-medium text-quai-navy">Effacer tous les contacts de l’outil relances</h3>
+                  <p className="text-sm text-quai-muted">Envoie à la corbeille la totalité des contacts d’ImmoRelances, tous fichiers confondus. Utile avant un ré-import propre.
                     Une sauvegarde est écrite juste avant, et les fiches restent récupérables depuis la corbeille ci-dessus, avec leurs appels.
                     Les fiches de l’opération anciens clients ne sont <b>pas</b> concernées.</p>
                 </div>
@@ -594,7 +594,7 @@ function SuiviCourtage({ onVoir = null }) {
   if (chargement) return <div className="text-quai-muted text-sm">Chargement…</div>
 
   const LIB_TYPE = {
-    relance: 'Relance faite', pas_de_reponse: 'Pas de réponse', mail_propose: 'Mail envoyé',
+    relance: 'Relance faite', pas_de_reponse: 'Pas de réponse', mail_propose: 'E-mail envoyé',
     trop_tot: 'Trop tôt', statut: 'Changement de statut', categorie: 'Requalification',
   }
   const parStatut = {}

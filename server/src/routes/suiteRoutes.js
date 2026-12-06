@@ -56,10 +56,10 @@ router.post('/compte', serveur, (req, res) => {
 
 const page = (titre, corps) => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>${titre}</title>
-<style>body{font-family:system-ui,sans-serif;background:#080432;color:#fff;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}
-a{color:#e8c98a}p{max-width:26rem;line-height:1.5}</style></head><body>${corps}</body></html>`;
+<style>body{font-family:Montserrat,system-ui,sans-serif;background:#0D0D2B;color:#fff;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}
+a{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 18px;border:1px solid rgba(255,255,255,.35);border-radius:8px;color:#fff;text-decoration:none}p{max-width:26rem;line-height:1.5}</style></head><body>${corps}</body></html>`;
 const refus = (res, statut, message) => { const s = adresseSuite();
-  res.status(statut).set('Cache-Control', 'no-store').send(page(NOM, `<div><p>${message}</p><p>${s ? `<a href="${s}">Revenir à ImmoLaSuite</a>` : ''}</p></div>`)); };
+  res.status(statut).set('Cache-Control', 'no-store').send(page(NOM, `<div><p>${message}</p><p>${s ? `<a href="${s}">Retour à ImmoLaSuite</a>` : ''}</p></div>`)); };
 
 // L'arrivée depuis ImmoLaSuite. Le laissez-passer vient dans le corps d'un
 // formulaire, jamais dans l'adresse.
@@ -72,7 +72,7 @@ router.post('/entrer', express.urlencoded({ extended: false, limit: '4kb' }), (r
   if (db.prepare('INSERT OR IGNORE INTO suite_passes (jti, expire) VALUES (?, ?)').run(p.jti, p.exp || maintenant + 60).changes === 0)
     return refus(res, 401, 'Ce passage a déjà servi. Revenez à l’accueil et recliquez sur la carte.');
   const u = compte(p.email);
-  if (!u || !u.actif) return refus(res, 403, `Vous n’avez pas encore de compte dans ${NOM}. Demandez à l’administrateur de vous l’ouvrir.`);
+  if (!u || !u.actif) return refus(res, 403, `Vous n’avez pas encore de compte dans ${NOM}. Demandez à votre responsable de vous l’ouvrir.`);
 
   db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(new Date().toISOString(), u.id);
   journaliser(u, 'CONNEXION', { details: { role: u.role, par: 'ImmoLaSuite' } });
@@ -80,7 +80,7 @@ router.post('/entrer', express.urlencoded({ extended: false, limit: '4kb' }), (r
   const session = { token: signToken(u), user: { id: u.id, nom: u.nom, prenom: u.prenom, email: u.email, role: u.role, must_change_password: u.must_change_password } };
   const donnees = JSON.stringify(session).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, '');
   res.set('Cache-Control', 'no-store').send(page(NOM, `<p>Ouverture d’${NOM}…</p>
-<script>try{var s=${donnees};localStorage.setItem('token',s.token);localStorage.setItem('user',JSON.stringify(s.user));location.replace('/')}catch(e){document.body.textContent='Ouverture impossible : le navigateur refuse d’enregistrer la session.'}</script>`));
+<script>try{var s=${donnees};localStorage.setItem('token',s.token);localStorage.setItem('user',JSON.stringify(s.user));localStorage.setItem('par-suite','1');location.replace('/')}catch(e){document.body.textContent='Ouverture impossible : le navigateur refuse d’enregistrer la session.'}</script>`));
 });
 
 module.exports = router;

@@ -74,7 +74,7 @@ export default function EcranAppel({ contact: c, onEnregistre, onPasser, horsFil
     return () => { vivant = false }
   }, [c?.id_modelo, demo])
   const texteInvitation = invitation && (invitation.etat === 'ERREUR'
-    ? 'Mail d’invitation revenu en erreur : invitez-la de vive voix, et demandez sa nouvelle adresse e-mail.'
+    ? 'E-mail d’invitation revenu en erreur : invitez-la de vive voix, et demandez sa nouvelle adresse e-mail.'
     : `Invitation ${invitation.canal === 'MAIL' ? 'envoyée par mail' : invitation.canal === 'SMS' ? 'envoyée par SMS' : 'faite par téléphone'} le ${String(invitation.envoye_le || '').slice(0, 10).split('-').reverse().join('/')}`
       + (invitation.etat === 'BOITE_PLEINE' ? '. Sa boîte était pleine : parlez-en.' : '.'))
   const jourFr = (j) => String(j || '').slice(0, 10).split('-').reverse().join('/')

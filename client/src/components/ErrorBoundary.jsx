@@ -28,7 +28,7 @@ export default class ErrorBoundary extends Component {
           <p className="text-sm text-quai-muted mt-2 leading-snug">
             {chargement
               ? 'L’application a été mise à jour. Rechargez la page pour continuer — vous retrouverez votre liste.'
-              : 'Rechargez la page. Si cela recommence, prévenez Loïck.'}
+              : 'Rechargez la page. Si cela recommence, prévenez votre responsable.'}
           </p>
           <button onClick={() => window.location.reload()}
             className="btn-primary w-full mt-4 min-h-[3rem]">

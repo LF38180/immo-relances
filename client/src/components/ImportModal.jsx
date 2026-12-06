@@ -29,7 +29,7 @@ const FIELD_MAP = {
 
 const FIELD_LABELS = {
   nom: 'Nom', prenom: 'Prénom', telephone: 'Téléphone', telephone2: 'Téléphone 2',
-  email: 'Email', adresse: 'Adresse', code_postal: 'Code postal', ville: 'Ville',
+  email: 'E-mail', adresse: 'Adresse', code_postal: 'Code postal', ville: 'Ville',
   categorie: 'Catégorie', notes: 'Notes', potentiel: 'Potentiel',
   source: 'Source', conseiller: 'Conseiller en charge', date_estimation: "Date d'estimation",
   photo_url: 'Photo (URL)', civilite: 'Civilité',
