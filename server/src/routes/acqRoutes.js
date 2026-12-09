@@ -974,6 +974,29 @@ const deciderLigne = (choix) => (req, res) => {
   res.json({ ok: true, id_ligne: ligne.id_ligne, statut: L.parId(ligne.id_ligne).statut, contact_a_jour: !!aJour, ...(choix === 'NUMERO' ? { numero: num } : {}) });
 };
 router.get('/admin/report/motifs-classement', admin, (req, res) => res.json({ motifs: MOTIFS_CLASSEMENT }));
+// Lot 3 (09/12/2026) : l'accord de l'administrateur sur les lignes sensibles
+// déjà sorties (changement de consultant, création, « à proposer »), et le
+// tableau de suivi. L'accord ne sert qu'à l'échange automatique : un fichier
+// téléchargé et remis à la main vaut accord, comme avant.
+const vueSensible = (nomDe) => (r) => ({ id_ligne: r.id_ligne, id_contact: r.id_ref, ...(nomDe.get(r.id_ref) || {}), nature: r.nature, id_fiche: r.id_fiche,
+  raisons: r.raisons.map(x => x.texte), creation: r.nature === 'CREATION', accord: r.accord || null, accord_par: r.accord_par || null, accord_le: r.accord_le || null,
+  sortie_le: r.premiere_emission, en_echec: r.statut === 'ECHEC', motif: r.statut === 'ECHEC' ? r.motif : null });
+router.get('/admin/report/accords', admin, (req, res) => {
+  const nomDe = db.prepare('SELECT nom, prenom FROM acq_contacts WHERE id_contact = ?');
+  const lignes = L.lignesSensibles('ACQ').map(vueSensible(nomDe));
+  res.json({ a_valider: lignes.filter(l => !l.accord), accordees: lignes.filter(l => l.accord), suivi: L.compteurs('ACQ'),
+    fichiers: db.prepare('SELECT le, par, lignes FROM acq_telechargements ORDER BY id DESC LIMIT 5').all(),
+    retours: db.prepare('SELECT le, par, contacts, fiches FROM acq_reports ORDER BY id DESC LIMIT 5').all() });
+});
+router.post('/admin/report/lignes/:id_ligne/accord', admin, (req, res) => {
+  const ligne = L.parId(req.params.id_ligne);
+  if (!ligne || ligne.mission !== 'ACQ') return res.status(404).json({ error: 'Ligne de report introuvable' });
+  const valeur = String(req.body?.accord || '').trim().toUpperCase();
+  const r = L.accorder(ligne, valeur, req.moi.nom_complet);
+  if (r.erreur) return res.status(400).json({ error: r.erreur });
+  journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'MODELO_LIGNE_ACCORD', { details: { module: 'acquereurs', id_ligne: ligne.id_ligne, id_contact: ligne.id_ref, accord: valeur } });
+  res.json({ ok: true, id_ligne: ligne.id_ligne, accord: r.ligne.accord });
+});
 router.post('/admin/report/lignes/:id_ligne/renvoyer', admin, deciderLigne('RENVOYER'));
 router.post('/admin/report/lignes/:id_ligne/classer', admin, deciderLigne('CLASSER'));
 router.post('/admin/report/lignes/:id_ligne/numero', admin, deciderLigne('NUMERO'));

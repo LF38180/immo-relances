@@ -87,6 +87,10 @@ function reemettre(r, d) {
   const s = sortiesDe(r); if (!s.includes(d.jusqu_a || '')) s.push(d.jusqu_a || '');
   db.prepare(`UPDATE modelo_lignes SET derniere_emission = datetime('now'), emissions = emissions + 1,
     contenu = ?, empreinte = ?, jusqu_a = ?, sorties = ? WHERE id = ?`).run(JSON.stringify(d.ligne), d.empreinte, d.jusqu_a || '', JSON.stringify(s), r.id);
+  // L'accord de l'administrateur vaut pour le contenu qu'il a lu. Une création
+  // garde son identifiant quand son contenu change (un appel de plus) : son
+  // accord, lui, tombe, et la ligne attend de nouveau.
+  if (d.empreinte !== r.empreinte && r.accord) db.prepare('UPDATE modelo_lignes SET accord = NULL, accord_par = NULL, accord_le = NULL WHERE id = ?').run(r.id);
 }
 
 // Les lignes ordinaires d'un contact à mettre dans le fichier.
@@ -262,9 +266,85 @@ function attendreApres(borne, { maintenant = () => db.prepare("SELECT datetime('
   return tours;
 }
 
+// --- L'accord de Loïck sur les lignes sensibles (lot 3, 09/12/2026) -----------
+//
+// Certaines lignes demandent son oui avant d'être saisies dans Modelo quand le
+// fichier ne passe plus par ses mains (échange automatique) : changement de
+// consultant, création d'une recherche, « à proposer à Loïck ». Ne le demandent
+// PAS : la note, la mise à jour d'une recherche, l'archivage simple (décision du
+// 09/12/2026), ni la fusion (elle ne sort qu'une fois validée à l'écran
+// « Fusions à valider » : elle a déjà son oui).
+// L'accord est porté par la ligne suivie : il vaut pour ce contenu-là. Un appel
+// de plus qui change la ligne en fait une autre, sans accord.
+// - OUI : la ligne s'applique telle quelle.
+// - SANS : elle s'applique sans sa partie sensible (colonnes ci-dessous). Pas
+//   pour une création : la refuser reviendrait à ne rien appliquer ; on la laisse
+//   en attente, ou on saisit son numéro si elle a été créée à la main.
+// Le téléchargement à la main n'en tient pas compte : le fichier que Loïck
+// remet lui-même vaut accord, comme avant.
+const plein = (v) => String(v ?? '').trim() !== '';
+const COLONNES_SENSIBLES = { ACQ: ['nego_contact_cible', 'nego_fiche_cible', 'a_proposer_a_loick'], OPE: ['a_proposer_a_loick'] };
+function raisonsSensibles(mission, contenu) {
+  const l = contenu || {}, r = [];
+  if (mission === 'ACQ') {
+    if (plein(l.creer_fiche)) r.push({ code: 'CREATION', texte: 'création d’une recherche dans Modelo' });
+    if (plein(l.nego_contact_cible)) r.push({ code: 'CONSULTANT', texte: `le contact passe à ${String(l.nego_contact_cible).trim()}` });
+    if (plein(l.nego_fiche_cible) && !plein(l.creer_fiche)) r.push({ code: 'CONSULTANT', texte: `la recherche passe à ${String(l.nego_fiche_cible).trim()}` });
+  }
+  if (plein(l.a_proposer_a_loick)) r.push({ code: 'PROPOSITION', texte: `à vous proposer : ${String(l.a_proposer_a_loick).trim()}` });
+  return r;
+}
+const contenuDe = (r) => { try { return JSON.parse(r.contenu || '{}') || {}; } catch { return {}; } };
+// Ce qu'il faut savoir d'une ligne telle qu'elle sort : attend-elle son oui ?
+// `idLigne` vide (ligne jamais sortie) : elle attend, si elle est sensible.
+function etatAccord(mission, ligne) {
+  const raisons = raisonsSensibles(mission, ligne);
+  if (!raisons.length) return { sensible: false, attend: false, sans: false, raisons };
+  const r = plein(ligne.id_ligne) ? parId(ligne.id_ligne) : null;
+  const accord = r && r.mission === mission ? r.accord : null;
+  return { sensible: true, attend: !accord, sans: accord === 'SANS', raisons };
+}
+// Les lignes sensibles déjà sorties et encore à passer : celles qui attendent
+// (`accord` vide) et celles déjà tranchées (pour pouvoir changer d'avis).
+// Une ligne ordinaire dont le contenu a changé depuis (un appel de plus) a été
+// remplacée par une autre, sous un autre identifiant : l'ancienne reste « en
+// attente » en base mais ne sortira plus. On ne garde que les lignes du dernier
+// fichier sorti pour leur personne (les créations, suivies à part, restent).
+function courantes(lignes) {
+  const dernier = new Map(), groupe = (r) => `${r.id_ref}|${r.depuis}`, fin = (r) => sortiesDe(r).slice().sort().pop() || '';
+  for (const r of lignes) if (r.nature !== 'CREATION' && fin(r) > (dernier.get(groupe(r)) || '')) dernier.set(groupe(r), fin(r));
+  return lignes.filter(r => r.nature === 'CREATION' || fin(r) === (dernier.get(groupe(r)) || ''));
+}
+const enRoute = (mission) => courantes(db.prepare(`SELECT * FROM modelo_lignes WHERE mission = ? AND (statut = 'EN_ATTENTE' OR (statut = 'ECHEC' AND nb_echecs < ?)) ORDER BY id`).all(mission, MAX_ECHECS));
+function lignesSensibles(mission) {
+  return enRoute(mission).map(r => ({ ...r, raisons: raisonsSensibles(mission, contenuDe(r)) })).filter(r => r.raisons.length);
+}
+// Rend la ligne après, ou une erreur lisible.
+function accorder(r, valeur, par) {
+  if (!r || !aPasser(r)) return { erreur: 'Cette ligne n’attend plus d’accord.' };
+  if (!['OUI', 'SANS'].includes(valeur)) return { erreur: 'Accord attendu : OUI ou SANS.' };
+  if (!raisonsSensibles(r.mission, contenuDe(r)).length) return { erreur: 'Cette ligne ne demande pas d’accord.' };
+  if (valeur === 'SANS' && r.nature === 'CREATION') return { erreur: 'Une création de recherche ne s’applique pas « sans » : laissez-la en attente, ou saisissez son numéro si vous l’avez créée vous-même.' };
+  db.prepare("UPDATE modelo_lignes SET accord = ?, accord_par = ?, accord_le = datetime('now') WHERE id = ?").run(valeur, par || null, r.id);
+  return { ligne: parId(r.id_ligne) };
+}
+// Le tableau de suivi d'une mission : où en sont les lignes sorties.
+function compteurs(mission) {
+  const n = { envoyees: 0, reportees: 0, en_echec: 0, arretees: 0, classees: 0, attendent_accord: 0 };
+  for (const r of db.prepare(`SELECT statut, COUNT(*) n FROM modelo_lignes WHERE mission = ? AND statut IN ('REPORTE', 'CLASSEE') GROUP BY statut`).all(mission))
+    n[r.statut === 'REPORTE' ? 'reportees' : 'classees'] = r.n;
+  n.arretees = db.prepare("SELECT COUNT(*) n FROM modelo_lignes WHERE mission = ? AND statut = 'ECHEC' AND nb_echecs >= ?").get(mission, MAX_ECHECS).n;
+  for (const r of enRoute(mission)) {
+    if (r.statut === 'ECHEC') n.en_echec++; else n.envoyees++;
+    if (!r.accord && raisonsSensibles(mission, contenuDe(r)).length) n.attendent_accord++;
+  }
+  return n;
+}
+
 // Les lignes classées sans report, les plus récentes d'abord : pour le suivi.
 const classees = (mission, limite = 50) => db.prepare(`SELECT id_ligne, id_ref, nature, id_fiche, decision_le, decision_par, decision_motif, motif
   FROM modelo_lignes WHERE mission = ? AND statut = 'CLASSEE' ORDER BY decision_le DESC, id DESC LIMIT ?`).all(mission, limite);
 
 module.exports = { MAX_ECHECS, empreinte, arretee, aPasser, traitee, sortiesDe, parId, lignesDe, emission, creation, preparerLot, preparerCreation,
-  noterRetour, emissionDe, emissionClose, rattacher, solder, solderCreation, decider, classees, voisineTraitee, dateRetour, attendreApres };
+  noterRetour, emissionDe, emissionClose, rattacher, solder, solderCreation, decider, classees, voisineTraitee, dateRetour, attendreApres,
+  COLONNES_SENSIBLES, raisonsSensibles, etatAccord, lignesSensibles, accorder, compteurs };

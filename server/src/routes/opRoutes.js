@@ -1521,6 +1521,26 @@ const deciderLigne = (choix) => (req, res) => {
   journaliser(moi, choix === 'RENVOYER' ? 'MODELO_LIGNE_RENVOYEE' : 'MODELO_LIGNE_CLASSEE', { id_modelo: ligne.id_ref, details: { id_ligne: ligne.id_ligne, motif } });
   res.json({ ok: true, id_ligne: ligne.id_ligne, statut: L.parId(ligne.id_ligne).statut });
 };
+// Lot 3 (09/12/2026) : l'accord de l'administrateur sur les notes qui portent
+// un « à proposer à Loïck », et le tableau de suivi. Ne sert qu'à l'échange
+// automatique : un fichier exporté et remis à la main vaut accord, comme avant.
+router.get('/modelo/accords', requireRole('admin'), (req, res) => {
+  const nomDe = db.prepare('SELECT nom, prenom FROM op_contacts WHERE id_modelo = ?');
+  const lignes = L.lignesSensibles('OPE').map(r => ({ id_ligne: r.id_ligne, id_modelo: r.id_ref, ...(nomDe.get(r.id_ref) || {}), raisons: r.raisons.map(x => x.texte),
+    accord: r.accord || null, accord_par: r.accord_par || null, accord_le: r.accord_le || null, sortie_le: r.premiere_emission }));
+  res.json({ a_valider: lignes.filter(l => !l.accord), accordees: lignes.filter(l => l.accord), suivi: L.compteurs('OPE'),
+    retours: db.prepare("SELECT le, par, lignes FROM modelo_retours WHERE mission = 'OPE' ORDER BY id DESC LIMIT 5").all() });
+});
+router.post('/modelo/lignes/:id_ligne/accord', requireRole('admin'), (req, res) => {
+  const moi = identite(req);
+  const ligne = L.parId(req.params.id_ligne);
+  if (!ligne || ligne.mission !== 'OPE') return res.status(404).json({ error: 'Ligne de report introuvable' });
+  const valeur = String(req.body?.accord || '').trim().toUpperCase();
+  const r = L.accorder(ligne, valeur, moi?.nom_complet || null);
+  if (r.erreur) return res.status(400).json({ error: r.erreur });
+  journaliser(moi, 'MODELO_LIGNE_ACCORD', { id_modelo: ligne.id_ref, details: { id_ligne: ligne.id_ligne, accord: valeur } });
+  res.json({ ok: true, id_ligne: ligne.id_ligne, accord: r.ligne.accord });
+});
 router.post('/modelo/lignes/:id_ligne/renvoyer', requireRole('admin'), deciderLigne('RENVOYER'));
 router.post('/modelo/lignes/:id_ligne/classer', requireRole('admin'), deciderLigne('CLASSER'));
 

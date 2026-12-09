@@ -372,8 +372,49 @@ function Valider({ cle, onFait }) {
             </label></li>
           ))}
         </ul>
-        <button className="btn-primary mt-2" onClick={valider}>Valider ({Object.values(choix).filter(Boolean).length} archivées, {Object.values(choix).filter(v => !v).length} refusées)</button>
+        <button className="btn-primary mt-2" onClick={valider}>Valider ({Object.values(choix).filter(Boolean).length} acceptées, {Object.values(choix).filter(v => !v).length} refusées)</button>
       </>}
+    </Bloc>
+  )
+}
+
+// Lot 3 des reports (09/12/2026) : les lignes déjà sorties qui demandent
+// l'accord de l'administrateur avant d'être saisies quand le fichier ne passe
+// plus par ses mains (échange automatique), et le suivi des lignes.
+function Accords({ cle }) {
+  const [d, setD] = useState(null), [enCours, setEnCours] = useState(null)
+  const charger = useCallback(() => api.get('/acquereurs/admin/report/accords').then(r => setD(r.data)).catch(() => setD({ panne: true })), [])
+  useEffect(() => { charger() }, [charger, cle])
+  if (!d) return <Bloc titre="Accords et suivi des lignes" icon="file-check"><p className="text-sm text-quai-muted animate-pulse">Chargement…</p></Bloc>
+  if (d.panne) return <Bloc titre="Accords et suivi des lignes" icon="file-check"><p className="text-sm text-quai-muted">Indisponible pour l’instant.</p></Bloc>
+  const accorder = async (l, accord) => {
+    setEnCours(l.id_ligne)
+    try { await api.post(`/acquereurs/admin/report/lignes/${l.id_ligne}/accord`, { accord }); toast.success(accord === 'OUI' ? 'Accord enregistré.' : 'Enregistré : la ligne partira sans ce changement.'); await charger() }
+    catch (e) { toast.error(e.response?.data?.error || e.messageLisible || 'Action impossible.') }
+    setEnCours(null)
+  }
+  const s = d.suivi, ligne = (l, tranchee) => (
+    <li key={l.id_ligne} className="py-2" data-ligne-accord={l.id_ligne}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex-1 min-w-[12rem]"><b>{l.prenom} {l.nom}</b> (n° {l.id_contact}) · {natureLigne(l)}
+          <span className="block text-xs text-quai-muted">{l.raisons.join(' ; ')} · sortie le {jj(l.sortie_le)} · ligne {l.id_ligne}
+            {tranchee ? ` · ${l.accord === 'OUI' ? 'accordée' : 'sans ce changement'} par ${l.accord_par || '?'} le ${jj(l.accord_le)}` : ''}</span></span>
+        {(!tranchee || l.accord !== 'OUI') && <button className="btn-primary btn-sm" disabled={enCours === l.id_ligne} onClick={() => accorder(l, 'OUI')}>Oui</button>}
+        {!l.creation && (!tranchee || l.accord !== 'SANS') && <button className="btn-secondary btn-sm" disabled={enCours === l.id_ligne} onClick={() => accorder(l, 'SANS')}>Sans ce changement</button>}
+      </div>
+    </li>)
+  return (
+    <Bloc titre={`Accords et suivi des lignes (${d.a_valider.length} à valider)`} icon="file-check"
+      aide="Ne sert qu’à l’échange automatique des reports. Un fichier que vous téléchargez et remettez vous-même vaut accord, comme avant.">
+      <p className="text-sm" data-suivi>
+        <b>{s.envoyees}</b> ligne{pl(s.envoyees)} en route · <b>{s.reportees}</b> reportée{pl(s.reportees)} · <b>{s.en_echec}</b> en échec (repartira) · <b>{s.arretees}</b> en attente de votre décision · <b>{s.classees}</b> classée{pl(s.classees)} sans report
+      </p>
+      {d.a_valider.length === 0 ? <p className="text-sm text-quai-muted mt-2">Aucune ligne n’attend votre accord.</p> : <>
+        <p className="text-xs text-quai-muted mt-2">Ces lignes changent le consultant, créent une recherche ou portent une proposition. « Oui » : la ligne sera saisie telle quelle au prochain passage. « Sans ce changement » : la note et la mise à jour seront saisies, pas le changement. Sans réponse, la ligne attend ; les autres suivent leur cours.</p>
+        <ul className="mt-1.5 divide-y divide-quai-border text-sm">{d.a_valider.map(l => ligne(l, false))}</ul>
+      </>}
+      {d.accordees.length > 0 && <details className="mt-2 text-sm"><summary className="cursor-pointer text-quai-navy">{d.accordees.length} ligne{pl(d.accordees.length)} déjà tranchée{pl(d.accordees.length)}, pas encore passée{pl(d.accordees.length)}</summary>
+        <ul className="mt-1 divide-y divide-quai-border">{d.accordees.map(l => ligne(l, true))}</ul></details>}
     </Bloc>
   )
 }
@@ -742,6 +783,7 @@ export default function AcqAdmin({ section = null, onUtilisateurs }) {
       {(!section || section === 'import') && <Import onFait={rafraichir} users={users} />}
       {(!section || section === 'report') && <Valider cle={cle} onFait={rafraichir} />}
       {(!section || section === 'report') && <Report cle={cle} />}
+      {(!section || section === 'report') && <Accords cle={cle} />}
       {(!section || section === 'report') && <Transmettre />}
       {(!section || section === 'import') && <SortiesAuto cle={cle} onFait={rafraichir} />}
       {(!section || section === 'import') && <Sortir onFait={rafraichir} />}

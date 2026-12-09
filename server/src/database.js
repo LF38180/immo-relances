@@ -1099,6 +1099,12 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_modelo_retours ON modelo_retours(mission, empreinte);
 `);
+// L'accord de Loïck sur une ligne sensible (lot 3 des reports, 09/12/2026) :
+// vide = pas encore tranché, OUI = à appliquer telle quelle, SANS = à appliquer
+// sans sa partie sensible. Colonnes ajoutées, rien d'autre ne change.
+{ const cols = db.prepare('PRAGMA table_info(modelo_lignes)').all().map(c => c.name);
+  for (const [nom, type] of [['accord', 'TEXT'], ['accord_par', 'TEXT'], ['accord_le', 'TEXT']])
+    if (!cols.includes(nom)) db.exec(`ALTER TABLE modelo_lignes ADD COLUMN ${nom} ${type}`); }
 // Le compte rendu de chaque retour chargé (ce qui a été pris, laissé de côté,
 // arrêté…) est gardé avec le retour, pour que l'écran le montre d'où que
 // l'import ait été fait, et encore après un rechargement de la page.
