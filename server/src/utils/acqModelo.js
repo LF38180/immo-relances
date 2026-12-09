@@ -7,6 +7,7 @@
 const { db } = require('../database');
 const A = require('./acqRegles');
 const Z = require('./acqZones');
+const L = require('./modeloLignes');
 
 const PREFIXE = '[MISSION ACQUÉREURS 2026]';
 const TYPE_NOTE = 'Appel téléphonique';
@@ -171,7 +172,13 @@ const COLONNES = ['id_contact', 'id_fiche', 'nom', 'prenom', 'agent', 'date_note
   // 20/11/2026 tout à la fin : aucune colonne existante ne change de place.
   'zones_apres',
   // Création d'une recherche (26/11/2026), tout à la fin elles aussi.
-  'creer_fiche', 'ref_creation'];
+  'creer_fiche', 'ref_creation',
+  // L'identifiant de la ligne (08/12/2026), tout à la fin : à recopier tel quel
+  // dans le retour, qui marque alors ligne par ligne (voir modeloLignes.js).
+  'id_ligne'];
+// Ce qui dit quoi saisir dans Modelo. `jusqu_a` change à chaque fichier,
+// `statut` et `motif_echec` sont remplis au retour : ils n'en font pas partie.
+const COLONNES_METIER = COLONNES.filter(k => !['jusqu_a', 'statut', 'motif_echec', 'id_ligne'].includes(k));
 
 // Un nouveau projet saisi à l'appel, pas encore créé dans Modelo (26/11/2026).
 // Exploration Modelo a confirmé le 26/11 qu'il crée la recherche et rend son
@@ -194,7 +201,8 @@ function creationsEnAttente() {
   return db.prepare(`SELECT f.id_fiche, f.id_contact, f.type_bien, f.requalif, f.creee_le, f.creee_par, c.nom, c.prenom FROM acq_fiches f
     JOIN acq_contacts c ON c.id_contact = f.id_contact
     WHERE f.creee_appli = 1 AND f.id_modelo_cree IS NULL AND f.decision = 'GARDER' ORDER BY f.creee_le`).all()
-    .map(f => ({ id_fiche: f.id_fiche, id_contact: f.id_contact, nom: f.nom, prenom: f.prenom, creee_le: f.creee_le, creee_par: f.creee_par, resume: resumeNouveau(f) }));
+    .map(f => ({ id_fiche: f.id_fiche, id_contact: f.id_contact, nom: f.nom, prenom: f.prenom, creee_le: f.creee_le, creee_par: f.creee_par, resume: resumeNouveau(f),
+      suivi: etatCreation(f.id_contact, f.id_fiche) }));
 }
 
 // Les fiches dont l'archivage attend la validation de Loïck ou Thomas.
@@ -310,7 +318,7 @@ function lignesReport(jusquA) {
         a_proposer_a_loick: [i === 0 && vendeur ? 'oui' : '', repli].filter(Boolean).join(' ; '),
         jusqu_a: jusquA,
         zones_apres: garde && loc.mode === 'ZONES' ? JSON.stringify(loc.zones) : '',
-        creer_fiche: '', ref_creation: '',
+        creer_fiche: '', ref_creation: '', id_ligne: '',
       });
     });
     if (ENVOI_CREATIONS) for (const f of toutes.filter(x => aCreer(x) && x.decision === 'GARDER')) lignes.push(ligneCreation(c, f, jusquA, fin, d));
@@ -350,9 +358,80 @@ function ligneCreation(c, f, jusquA, fin = null, fusion = null) {
   };
 }
 
+// Le report tel qu'il sort, ligne par ligne (08/12/2026). Part de lignesReport
+// et décide, pour chaque ligne, si elle sort dans ce fichier :
+// - déjà reportée, ou classée sans report par l'administrateur : jamais ;
+// - en échec une fois : elle repart, seule ;
+// - en échec deux fois : arrêtée, elle attend une décision de l'administrateur, et
+//   rien de nouveau ne sort pour ce contact d'ici là (voir modeloLignes.js) ;
+// - contact dont un archivage attend la validation de l'administrateur : ses
+//   lignes sont retenues (la ligne partirait sans l'archivage, qui serait
+//   alors perdu), et le reste du report sort normalement. Avant, un seul
+//   archivage à valider bloquait tout le report. On retient toutes les lignes
+//   ordinaires du contact, pas la seule recherche concernée : sa date de report
+//   ne peut pas avancer tant qu'une de ses lignes manque. Ses créations de
+//   recherche, qui sont suivies à part, sortent quand même.
+// `enregistrer` : vrai quand le fichier sort vraiment ; un aperçu n'écrit rien.
+// Rend aussi, pour l'état du report : `enEchec` (lignes qui repartent après un
+// échec) et `arretees` (deux échecs, en attente d'une décision).
+function lignesSuivies(jusquA, { enregistrer = false } = {}) {
+  const fraiches = new Map();
+  for (const l of lignesReport(jusquA)) { if (!fraiches.has(l.id_contact)) fraiches.set(l.id_contact, []); fraiches.get(l.id_contact).push(l); }
+  const aValider = new Set(archivagesEnAttente().map(f => f.id_contact));
+  const decrire = (l) => ({ ligne: l, nature: l.commentaire ? 'NOTE' : 'FICHE', id_fiche: String(l.id_fiche || ''),
+    empreinte: L.empreinte(l, COLONNES_METIER), jusqu_a: l.jusqu_a });
+  const lignes = [], arretees = [], enEchec = [], retenues = { lignes: 0, contacts: [] };
+  const vue = (c, r) => ({ id_ligne: r.id_ligne, id_contact: c.id_contact, nom: c.nom || '', prenom: c.prenom || '', nature: r.nature, id_fiche: r.id_fiche,
+    nb_echecs: r.nb_echecs, motif: r.motif, retour_le: r.retour_le,
+    // Pour une ligne arrêtée : renvoyée, repartira-t-elle telle quelle (une
+    // voisine du même fichier est déjà traitée) ou refabriquée à jour ?
+    voisine_traitee: L.voisineTraitee(r) });
+  for (const c of aReporter()) {
+    const ls = fraiches.get(c.id_contact) || [];
+    const retenu = aValider.has(c.id_contact);
+    const r = L.preparerLot('ACQ', c.id_contact, c.modelo_reporte_le, ls.filter(l => !l.creer_fiche).map(decrire),
+      { enregistrer: enregistrer && !retenu, figeable: true });
+    if (retenu) { if (r.emises.length) { retenues.lignes += r.emises.length; retenues.contacts.push({ id_contact: c.id_contact, nom: c.nom || '', prenom: c.prenom || '', lignes: r.emises.length }); } }
+    else { lignes.push(...r.emises); enEchec.push(...r.enEchec.map(x => vue(c, x))); }
+    arretees.push(...r.arretees.map(x => vue(c, x)));
+    for (const l of ls.filter(x => x.creer_fiche)) {
+      const cr = L.preparerCreation('ACQ', c.id_contact, l.ref_creation, decrire(l), { enregistrer });
+      if (cr.emise) lignes.push(cr.emise);
+      if (cr.enEchec) enEchec.push(vue(c, cr.enEchec));
+      if (cr.arretee) arretees.push(vue(c, cr.arretee));
+    }
+  }
+  return { lignes, retenues, enEchec, arretees };
+}
+
+// Où en est la création de chaque projet en attente, pour ne pas annoncer
+// « part dans le prochain fichier » quand ce n'est plus vrai : ARRETEE (deux
+// échecs, décision attendue), sinon A_PARTIR.
+function etatCreation(idContact, ref) {
+  const r = L.creation('ACQ', idContact, ref);
+  return r && L.arretee(r) ? 'ARRETEE' : 'A_PARTIR';
+}
+
+// Le même calcul, POUR L'AFFICHAGE SEULEMENT (aperçu, état du report, accueil
+// de l'administrateur) : ouvrir l'écran demandait trois calculs complets.
+// Gardé quelques secondes, et refait dès que quoi que ce soit a été écrit
+// dans la base (appel, retour, téléchargement, décision, validation…) : le
+// compteur d'écritures de la connexion sert de témoin, aucune route n'a à y
+// penser. Ne sert jamais à fabriquer un fichier ni à traiter un retour : ces
+// deux-là appellent lignesSuivies directement.
+let memoire = null;
+function apercu() {
+  const ecritures = db.prepare('SELECT total_changes() n').get().n;
+  if (memoire && memoire.ecritures === ecritures && Date.now() - memoire.le < 5000) return memoire.suivi;
+  const jusqu_a = db.prepare("SELECT datetime('now') d").get().d;
+  const suivi = { ...lignesSuivies(jusqu_a), jusqu_a, a_valider: archivagesEnAttente().length };
+  memoire = { ecritures, le: Date.now(), suivi };
+  return suivi;
+}
+
 const cellule = (v) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const enCsv = (lignes) => '﻿' + [COLONNES.join(';'), ...lignes.map(l => COLONNES.map(k => cellule(l[k])).join(';'))].join('\r\n');
 
 const jour = (s) => jj(s);
-module.exports = { jour, fusionDetails, blocPrecisions, noteContact, lignesReport, enCsv, archivagesEnAttente, aReporter, creationsEnAttente, ENVOI_CREATIONS, idModelo, typeBienModelo, COLONNES,
+module.exports = { jour, fusionDetails, blocPrecisions, noteContact, lignesReport, lignesSuivies, apercu, etatCreation, COLONNES_METIER, enCsv, archivagesEnAttente, aReporter, creationsEnAttente, ENVOI_CREATIONS, idModelo, typeBienModelo, COLONNES,
   STATUTS_ARCHIVANT, LIB_STATUT, PREFIXE };

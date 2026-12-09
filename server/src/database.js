@@ -1048,6 +1048,68 @@ db.exec(`
 if (!db.prepare('PRAGMA table_info(acq_reports)').all().some(c => c.name === 'empreinte'))
   db.exec('ALTER TABLE acq_reports ADD COLUMN empreinte TEXT');
 
+// Reports vers Modelo, un identifiant par ligne (08/12/2026) — tables nouvelles,
+// rien de modifié ailleurs. Chaque ligne sortie dans un fichier de report y est
+// gardée avec son `id_ligne` (A-000123 pour la Mission Acquéreurs, O-000045
+// pour l'opération anciens clients), son contenu et ce que le retour en a dit.
+// - `id_ref` : le contact (Acquéreurs) ou la fiche (opération).
+// - `depuis` : la date de report du contact au moment où la ligne a été fabriquée.
+// - `cle` : ce qui fait qu'une ligne est « la même » d'un fichier au suivant
+//   (voir utils/modeloLignes.js).
+// - `sorties` : les fichiers dans lesquels la ligne est sortie, chacun désigné
+//   par sa date « jusqu_a » (liste JSON). Les lignes d'un même contact sorties
+//   dans le même fichier forment une émission.
+// - `emissions` : combien de fois elle est sortie ; `echec_a_emission` : à
+//   laquelle de ces sorties son dernier échec a été compté (un échec ne compte
+//   qu'une fois par sortie).
+// - `decision_*` : ce que l'administrateur a tranché sur une ligne arrêtée.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS modelo_lignes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_ligne TEXT UNIQUE,
+    mission TEXT NOT NULL CHECK(mission IN ('ACQ','OPE')),
+    id_ref TEXT NOT NULL,
+    nature TEXT NOT NULL,
+    id_fiche TEXT,
+    depuis TEXT NOT NULL DEFAULT '',
+    cle TEXT NOT NULL,
+    empreinte TEXT NOT NULL,
+    contenu TEXT NOT NULL,
+    jusqu_a TEXT,
+    sorties TEXT NOT NULL DEFAULT '[]',
+    premiere_emission TEXT NOT NULL DEFAULT (datetime('now')),
+    derniere_emission TEXT NOT NULL DEFAULT (datetime('now')),
+    emissions INTEGER NOT NULL DEFAULT 1,
+    statut TEXT NOT NULL DEFAULT 'EN_ATTENTE' CHECK(statut IN ('EN_ATTENTE','REPORTE','ECHEC','CLASSEE')),
+    nb_echecs INTEGER NOT NULL DEFAULT 0,
+    echec_a_emission INTEGER NOT NULL DEFAULT 0,
+    motif TEXT,
+    retour_le TEXT,
+    decision TEXT, decision_le TEXT, decision_par TEXT, decision_motif TEXT
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_modelo_lignes_cle ON modelo_lignes(mission, id_ref, cle);
+  CREATE INDEX IF NOT EXISTS idx_modelo_lignes_lot ON modelo_lignes(mission, id_ref, depuis);
+  -- Les fichiers de retour déjà chargés pour l'opération anciens clients (les
+  -- Acquéreurs gardent les leurs dans acq_reports) : le même fichier n'est pas
+  -- pris deux fois.
+  CREATE TABLE IF NOT EXISTS modelo_retours (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mission TEXT NOT NULL, empreinte TEXT NOT NULL,
+    le TEXT NOT NULL DEFAULT (datetime('now')), par TEXT, lignes INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_modelo_retours ON modelo_retours(mission, empreinte);
+`);
+// Le compte rendu de chaque retour chargé (ce qui a été pris, laissé de côté,
+// arrêté…) est gardé avec le retour, pour que l'écran le montre d'où que
+// l'import ait été fait, et encore après un rechargement de la page.
+if (!db.prepare('PRAGMA table_info(acq_reports)').all().some(c => c.name === 'compte_rendu'))
+  db.exec('ALTER TABLE acq_reports ADD COLUMN compte_rendu TEXT');
+{
+  const cols = db.prepare('PRAGMA table_info(modelo_retours)').all().map(c => c.name);
+  if (!cols.includes('compte_rendu')) db.exec('ALTER TABLE modelo_retours ADD COLUMN compte_rendu TEXT');
+  if (!cols.includes('par_ligne')) db.exec('ALTER TABLE modelo_retours ADD COLUMN par_ligne INTEGER NOT NULL DEFAULT 1');
+}
+
 // Mission Estimés : le lien entre une fiche de l'appli (une personne) et
 // Modelo (son contact, et un ou plusieurs biens estimés). Les fiches
 // historiques n'ont jamais eu d'identifiant Modelo : Exploration Modelo les a

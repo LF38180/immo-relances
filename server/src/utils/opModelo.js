@@ -4,6 +4,7 @@
 // passage, rédigée ici ; les champs (adresse, e-mail, stop) avec leur valeur
 // « avant » pour que le report refuse d'écraser une fiche modifiée entre-temps.
 const { db } = require('../database');
+const L = require('./modeloLignes');
 
 const SANS_CONTACT = new Set(['REPONDEUR', 'PAS_DE_REPONSE']);
 const ISSUE_TEXTE = {
@@ -163,4 +164,46 @@ function fichesAReporter() {
   return { fiches, recommandations };
 }
 
-module.exports = { fichesAReporter };
+// Le report tel qu'il sort, avec un `id_ligne` par fiche (08/12/2026, voir
+// modeloLignes.js). Une fiche = une ligne (sa note de suivi) :
+// - reportée, elle ne repart plus ;
+// - en échec, elle repart au report suivant sous le même identifiant tant que
+//   son contenu n'a pas changé ; au deuxième échec elle s'arrête et attend une
+//   décision de l'administrateur (`arretees`) : d'ici là rien de nouveau ne sort
+//   pour cette fiche, même après un appel de plus. Classée sans report, elle
+//   ne repart plus, et ce qui arrive ensuite repart normalement.
+// `enregistrer` : vrai quand le fichier sort vraiment ; sinon rien n'est écrit.
+// Les recommandations (second fichier) ne changent pas.
+function fichesSuivies({ enregistrer = false } = {}) {
+  const { fiches, recommandations } = fichesAReporter();
+  const depuis = db.prepare('SELECT modelo_reporte_le d FROM op_contacts WHERE id_modelo = ?');
+  const sorties = [], arretees = [];
+  db.transaction(() => {
+    for (const f of fiches) {
+      // Le contenu métier : tout sauf `jusqu_a`, qui ne dit rien de la saisie à faire.
+      const colonnes = Object.keys(f).filter(k => k !== 'jusqu_a' && k !== 'id_ligne');
+      const r = L.preparerLot('OPE', f.id_modelo, depuis.get(f.id_modelo)?.d,
+        [{ ligne: f, nature: 'NOTE', id_fiche: f.id_modelo, empreinte: L.empreinte(f, colonnes), jusqu_a: f.jusqu_a || '' }], { enregistrer });
+      sorties.push(...r.emises);
+      for (const a of r.arretees) arretees.push({ id_ligne: a.id_ligne, id_modelo: f.id_modelo, nom: f.nom, prenom: f.prenom, motif: a.motif, echecs: a.nb_echecs, retour_le: a.retour_le });
+    }
+  })();
+  // Les notes classées sans report par l'administrateur, avec leur motif.
+  const nomDe = db.prepare('SELECT nom, prenom FROM op_contacts WHERE id_modelo = ?');
+  const classees = L.classees('OPE').map(x => ({ id_ligne: x.id_ligne, id_modelo: x.id_ref, ...(nomDe.get(x.id_ref) || {}), le: x.decision_le, par: x.decision_par, motif: x.decision_motif }));
+  return { fiches: sorties, recommandations, arretees, classees };
+}
+
+// Le même calcul, pour l'affichage seulement (compteurs de l'administrateur) :
+// gardé quelques secondes et refait dès qu'une écriture a eu lieu dans la base.
+// L'export du fichier et le retour ne passent jamais par ici.
+let memoire = null;
+function apercu() {
+  const ecritures = db.prepare('SELECT total_changes() n').get().n;
+  if (memoire && memoire.ecritures === ecritures && Date.now() - memoire.le < 5000) return memoire.suivi;
+  const suivi = fichesSuivies();
+  memoire = { ecritures, le: Date.now(), suivi };
+  return suivi;
+}
+
+module.exports = { fichesAReporter, fichesSuivies, apercu };

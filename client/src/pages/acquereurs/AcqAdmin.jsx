@@ -57,7 +57,17 @@ const messageRetour = (d) => {
   if (d.creations_refusees?.length) toast.error(`${d.creations_refusees.length} création(s) non rangée(s) : le numéro rendu existe déjà dans l’appli (${d.creations_refusees.map(c => c.numero).join(', ')}).`, { duration: 12000 })
   if (d.sans_date?.length) toast.error(`${d.sans_date.length} contact(s) non marqué(s) : colonne « jusqu_a » vide ou illisible dans le retour.`, { duration: 9000 })
   if (d.date_future?.length) toast.error(`${d.date_future.length} contact(s) non marqué(s) : la date « jusqu_a » du retour est dans le futur.`, { duration: 9000 })
+  // Retour ligne par ligne : rien de ce qui a été laissé de côté ne l'est en silence.
+  const nonLues = (d.lignes?.sans_id || 0) + (d.lignes?.inconnues?.length || 0)
+  if (nonLues) toast.error(`${nonLues} ligne${nonLues > 1 ? 's' : ''} du retour non reconnue${nonLues > 1 ? 's' : ''} : le détail est dans l’onglet Report Modelo, sous « Importer le retour ».`, { duration: 12000 })
+  if (d.creations_sans_zones?.length) toast.error(`${d.creations_sans_zones.length} recherche${d.creations_sans_zones.length > 1 ? 's' : ''} créée${d.creations_sans_zones.length > 1 ? 's' : ''} sans ${d.creations_sans_zones.length > 1 ? 'leurs' : 'ses'} zones : voir l’onglet Report Modelo.`, { duration: 12000 })
+  if (d.lignes?.arretees?.length) toast.error(`${d.lignes.arretees.length} ligne${d.lignes.arretees.length > 1 ? 's' : ''} en échec pour la deuxième fois : en attente de votre décision.`, { duration: 12000 })
 }
+// Pourquoi une ligne est classée sans être reportée : le motif est obligatoire.
+const MOTIFS_CLASSEMENT = ['Saisie à la main dans Modelo', 'N’a pas à figurer dans Modelo', 'Autre']
+// Une ligne de report, dite en clair.
+const natureLigne = (l) => l.nature === 'CREATION' ? 'création de la recherche' : l.nature === 'NOTE' ? `note d’appel et recherche n° ${l.id_fiche}` : `recherche n° ${l.id_fiche}`
+const pl = (n) => (n > 1 ? 's' : '')
 const lireFichier = (f) => new Promise((ok, ko) => { const l = new FileReader(); l.onload = () => ok(l.result); l.onerror = ko; l.readAsText(f, 'utf-8') })
 
 // Qui a la mission : se coche dans ImmoRelances › Administration ›
@@ -376,18 +386,50 @@ function Report({ cle }) {
   }, [])
   useEffect(() => { charger() }, [charger, cle])
   const telecharger = async () => { if (await telechargerReport()) charger() }
-  const [res, setRes] = useState(null)
+  // Le compte rendu du dernier retour vient du serveur : il s'affiche ici que
+  // l'import ait été fait depuis cet onglet ou depuis le bandeau du Suivi, et
+  // encore après un rechargement de la page.
+  const res = etat?.compte_rendu || null
+  // Une ligne arrêtée (deux échecs). Trois gestes, chacun confirmé dans un
+  // panneau sous la ligne : la renvoyer ; la classer sans la reporter (motif
+  // obligatoire) ; pour une création, saisir le numéro de la recherche créée à
+  // la main dans Modelo.
+  const [panneau, setPanneau] = useState(null)
+  const ouvrir = (type, l) => setPanneau({ type, l, choix: MOTIFS_CLASSEMENT[0], texte: '', numero: '', erreur: null })
+  const valider = async () => {
+    const { type, l } = panneau
+    let corps = {}, message = 'Ligne renvoyée.'
+    if (type === 'classer') {
+      const motif = panneau.choix === 'Autre' ? panneau.texte.trim() : panneau.choix
+      if (!motif) return setPanneau(x => ({ ...x, erreur: 'Indiquez le motif.' }))
+      corps = { motif }; message = 'Ligne classée sans être reportée.'
+    }
+    if (type === 'numero') {
+      const numero = panneau.numero.trim()
+      if (!/^\d+$/.test(numero)) return setPanneau(x => ({ ...x, erreur: 'Le numéro s’écrit en chiffres seulement.' }))
+      corps = { numero }; message = `Numéro ${numero} enregistré : la recherche est créée.`
+    }
+    try { await api.post(`/acquereurs/admin/report/lignes/${l.id_ligne}/${type}`, corps); toast.success(message); setPanneau(null); charger() }
+    catch (e) { setPanneau(x => ({ ...x, erreur: e.response?.data?.error || e.messageLisible || 'Action impossible.' })) }
+  }
+  // Ce que « Renvoyer » fera vraiment pour cette ligne.
+  const suiteRenvoi = (l) => (d?.retenues?.contacts || []).some(c => c.id_contact === l.id_contact) ? 'Cette personne a un archivage à valider : la ligne partira dans un fichier une fois l’archivage validé ou refusé.'
+    : l.nature === 'CREATION' ? 'Elle partira dans le prochain fichier de report.'
+    : l.voisine_traitee ? 'Elle repartira telle qu’elle était sortie. Les appels passés depuis partiront au report suivant, une fois celle-ci reportée.'
+    : 'Elle partira dans le prochain fichier de report, avec les appels passés depuis s’il y en a.'
+  const retenues = d?.retenues?.lignes || 0
+  const aDecider = etat?.lignes?.en_attente_de_decision || []
   const importerRetour = async (ev) => {
     const f = ev.target.files?.[0]; ev.target.value = ''
     if (!f) return
     try {
       const r = await api.post('/acquereurs/admin/report/retour', { csv: await lireFichier(f) })
-      setRes(r.data); messageRetour(r.data); charger()
+      messageRetour(r.data); charger()
     } catch (e) { err(e) }
   }
   return (
     <Bloc titre="Report dans Modelo" icon="file-down" aide="Comme pour l’opération anciens clients : je télécharge le fichier, je le donne à Exploration Modelo, puis j’importe son retour.">
-      {bloque ? <p className="text-sm text-amber-800">{bloque}</p> : !d ? <p className="text-sm text-quai-muted animate-pulse">Chargement…</p> : d.fiches === 0 ? <p className="text-sm text-quai-muted">Rien à reporter.</p> : <>
+      {bloque ? <p className="text-sm text-amber-800">{bloque}</p> : !d ? <p className="text-sm text-quai-muted animate-pulse">Chargement…</p> : d.fiches === 0 ? <p className="text-sm text-quai-muted">{retenues || aDecider.length ? 'Aucune ligne ne peut partir pour l’instant.' : 'Rien à reporter.'}</p> : <>
         <p className="text-sm">{d.contacts} personnes, {d.fiches} lignes (une par fiche acquéreur), jusqu’au {jj(d.jusqu_a)}.</p>
         {/* Ce que ce fichier change dans Modelo, à relire avant de l'envoyer. */}
         {(d.reattributions?.length > 0 || d.archivages > 0) && (
@@ -402,24 +444,101 @@ function Report({ cle }) {
           <button className="btn-primary inline-flex items-center gap-1.5" onClick={telecharger}><Icon name="download" size="sm" /> Télécharger le fichier pour Exploration Modelo</button>
         </div>
       </>}
+      {/* Ce qui ne part pas dans le fichier, et pourquoi. */}
+      {retenues > 0 && (
+        <p className="text-sm text-amber-800 mt-2" data-retenues>{retenues} ligne{pl(retenues)} attend{retenues > 1 ? 'ent' : ''} la validation d’un archivage ({d.retenues.contacts.map(c => `${c.prenom} ${c.nom}`).join(', ')}). Validez ou refusez dans « Archivages à valider », juste au-dessus. Les autres lignes partent normalement.</p>
+      )}
+      {aDecider.length > 0 && (
+        <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2" data-a-decider>
+          <p className="text-sm font-medium text-quai-navy">En attente de votre décision ({aDecider.length})</p>
+          <p className="text-[11px] text-quai-muted mt-0.5">Ces lignes ont échoué deux fois. Elles ne partent plus dans le fichier. Tant que vous n’avez pas tranché, rien de nouveau ne part pour ces personnes, même après un nouvel appel.{aDecider.some(l => l.nature === 'CREATION') ? ' Exception : une création de recherche en attente ne retient pas les notes d’appel de la personne.' : ''}</p>
+          <ul className="mt-1.5 divide-y divide-amber-200/70 text-sm">
+            {aDecider.map(l => (
+              <li key={l.id_ligne} className="py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="flex-1 min-w-[12rem]"><b>{l.prenom} {l.nom}</b> (n° {l.id_contact}) · {natureLigne(l)}
+                    <span className="block text-xs text-quai-muted">{l.nb_echecs} échecs · dernier motif : {l.motif || 'sans motif'} · ligne {l.id_ligne}</span></span>
+                  <button className="btn-secondary btn-sm" onClick={() => ouvrir('renvoyer', l)}>Renvoyer</button>
+                  {l.nature === 'CREATION'
+                    ? <button className="btn-secondary btn-sm" onClick={() => ouvrir('numero', l)}>Saisir le numéro Modelo</button>
+                    : <button className="btn-secondary btn-sm" onClick={() => ouvrir('classer', l)}>Classer sans reporter</button>}
+                </div>
+                {panneau?.l.id_ligne === l.id_ligne && (
+                  <div className="mt-2 rounded-lg bg-white border border-quai-border px-3 py-2 text-sm" data-panneau={panneau.type}>
+                    {panneau.type === 'renvoyer' && <p>Renvoyer cette ligne ? {suiteRenvoi(l)}</p>}
+                    {panneau.type === 'numero' && <p>À utiliser si vous avez créé cette recherche vous-même dans Modelo. Saisissez son numéro Modelo : elle ne sera plus demandée, et l’agent la verra comme créée.</p>}
+                    {panneau.type === 'classer' && <p>Cette ligne ne partira pas dans Modelo : ni la note, ni les changements de coordonnées ou de stop, ni la mise à jour de la recherche. Quand toutes les lignes de son fichier sont traitées, l’agent voit la mise à jour Modelo comme faite. À utiliser si vous l’avez saisie vous-même dans Modelo, ou si elle n’a pas à y figurer.</p>}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {panneau.type === 'numero' && <label className="text-xs text-quai-muted">Numéro Modelo de la recherche
+                        <input className="ml-2 w-32 rounded-lg border border-quai-border px-2 py-1.5 text-sm text-quai-navy" inputMode="numeric" autoFocus value={panneau.numero}
+                          onChange={e => setPanneau(x => ({ ...x, numero: e.target.value, erreur: null }))} onKeyDown={e => { if (e.key === 'Enter') valider() }} /></label>}
+                      {panneau.type === 'classer' && <label className="text-xs text-quai-muted">Motif (obligatoire)
+                        <select className="ml-2 rounded-lg border border-quai-border px-2 py-1.5 text-sm text-quai-navy" value={panneau.choix} onChange={e => setPanneau(x => ({ ...x, choix: e.target.value, erreur: null }))}>
+                          {MOTIFS_CLASSEMENT.map(m => <option key={m} value={m}>{m}</option>)}
+                        </select></label>}
+                      {panneau.type === 'classer' && panneau.choix === 'Autre' && <input className="flex-1 min-w-[10rem] rounded-lg border border-quai-border px-2 py-1.5 text-sm" placeholder="Précisez" maxLength={300} value={panneau.texte} onChange={e => setPanneau(x => ({ ...x, texte: e.target.value, erreur: null }))} />}
+                      <button className="btn-primary btn-sm" onClick={valider}>{panneau.type === 'renvoyer' ? 'Renvoyer' : panneau.type === 'numero' ? 'Enregistrer le numéro' : 'Classer sans reporter'}</button>
+                      <button className="text-xs text-quai-muted underline py-2" onClick={() => setPanneau(null)}>Annuler</button>
+                    </div>
+                    {panneau.erreur && <p className="text-xs text-red-800 mt-1.5" role="alert">{panneau.erreur}</p>}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {etat?.lignes?.classees?.length > 0 && (
+        <details className="mt-2 text-xs text-quai-muted" data-classees>
+          <summary className="cursor-pointer">{etat.lignes.classees.length} ligne{pl(etat.lignes.classees.length)} classée{pl(etat.lignes.classees.length)} sans être reportée{pl(etat.lignes.classees.length)}</summary>
+          <ul className="mt-1 space-y-0.5">{etat.lignes.classees.map(c => <li key={c.id_ligne}>{c.prenom} {c.nom} (n° {c.id_contact}) · {natureLigne(c)} · le {jj(c.le)} par {c.par || '?'} · motif : {c.motif || 'non indiqué'}</li>)}</ul>
+        </details>
+      )}
       {etat?.telechargement && (
         <p className={`text-xs mt-2 ${etat.en_attente_de_retour ? 'text-amber-800' : 'text-quai-muted'}`}>
           Dernier fichier téléchargé le {jj(etat.telechargement.le)}{etat.telechargement.par ? ` par ${etat.telechargement.par}` : ''} ({etat.telechargement.lignes} lignes){etat.en_attente_de_retour ? ' : son retour n’a pas encore été importé.' : '.'}
         </p>
       )}
-      <CreationsEnAttente />
+      <CreationsEnAttente key={`${aDecider.length}-${d?.creations || 0}`} />
       <div className="mt-3 pt-3 border-t border-quai-border">
         <label className="btn-secondary inline-flex items-center gap-1.5 cursor-pointer"><Icon name="upload" size="sm" /> Importer le retour d’Exploration Modelo
           <input type="file" accept=".csv,.txt" className="hidden" onChange={importerRetour} /></label>
-        <p className="text-[11px] text-quai-muted mt-1">Le fichier de report, avec la colonne « statut » remplie : reporté ou échec (et « motif_echec »). Les contacts reportés sortent de la liste ; ceux en échec y restent.</p>
-        {res && <div className="text-sm mt-2">{res.reportes} reporté(s), {res.echecs} en échec{res.inconnus.length ? `, ${res.inconnus.length} inconnu(s)` : ''}.
+        <p className="text-[11px] text-quai-muted mt-1">Le fichier de report, avec la colonne « statut » remplie : reporté ou échec (et « motif_echec »), et la colonne « id_ligne » laissée telle quelle. Une ligne reportée ne repart plus. Une ligne en échec repart seule. Au deuxième échec elle s’arrête et attend votre décision.</p>
+        {res && <div className="text-sm mt-2" data-compte-rendu><span className="text-xs text-quai-muted">Dernier retour importé le {jj(res.le)}{res.par ? ` par ${res.par}` : ''} : </span>{res.reportes} reporté(s), {res.echecs} en échec{res.inconnus.length ? `, ${res.inconnus.length} inconnu(s)` : ''}.
           {res.sans_date?.length > 0 && <p className="text-xs text-amber-800 mt-1">{res.sans_date.length} contact(s) non marqué(s) : la colonne « jusqu_a » du fichier de retour est vide ou illisible. Demandez à Exploration Modelo de la laisser telle qu’elle était dans le fichier de report.</p>}
-          {res.date_future?.length > 0 && <p className="text-xs text-amber-800 mt-1">{res.date_future.length} contact(s) non marqué(s) : la date « jusqu_a » est dans le futur.</p>}</div>}
+          {res.date_future?.length > 0 && <p className="text-xs text-amber-800 mt-1">{res.date_future.length} contact(s) non marqué(s) : la date « jusqu_a » est dans le futur.</p>}
+          {/* Retour ligne par ligne : tout ce qui n'a pas été pris est dit ici. */}
+          {res.par_ligne && <p className="text-xs text-quai-muted mt-1">Ligne par ligne : {res.lignes.reportees} reportée{pl(res.lignes.reportees)}, {res.lignes.en_echec} en échec{res.lignes.rattachees ? `, ${res.lignes.rattachees} sans identifiant reconnue${pl(res.lignes.rattachees)} par leur contenu` : ''}{res.lignes.deja_traitees ? `, ${res.lignes.deja_traitees} déjà traitée${pl(res.lignes.deja_traitees)} (inchangée${pl(res.lignes.deja_traitees)})` : ''}.</p>}
+          {res.lignes?.sans_id > 0 && <p className="text-xs text-red-800 mt-1">{res.lignes.sans_id} ligne{pl(res.lignes.sans_id)} sans « id_ligne » non reconnue{pl(res.lignes.sans_id)}, donc pas prise{pl(res.lignes.sans_id)} en compte ({res.lignes.sans_id_detail.map(x => `contact n° ${x.id_contact}${x.id_fiche ? `, recherche n° ${x.id_fiche}` : ''}`).join(' ; ')}). Attention : {res.lignes.sans_id > 1 ? 'ces lignes repartiront' : 'cette ligne repartira'} dans le prochain fichier. Si {res.lignes.sans_id > 1 ? 'elles ont' : 'elle a'} déjà été saisie{pl(res.lignes.sans_id)} dans Modelo, {res.lignes.sans_id > 1 ? 'elles le seraient' : 'elle le serait'} une deuxième fois. Pour l’éviter : remettez la colonne « id_ligne » dans le fichier de retour, puis rechargez-le.</p>}
+          {res.lignes?.inconnues?.length > 0 && <p className="text-xs text-red-800 mt-1">{res.lignes.inconnues.length} identifiant{pl(res.lignes.inconnues.length)} de ligne inconnu{pl(res.lignes.inconnues.length)}, ligne{pl(res.lignes.inconnues.length)} non prise{pl(res.lignes.inconnues.length)} en compte : {res.lignes.inconnues.join(', ')}. Si {res.lignes.inconnues.length > 1 ? 'elles ont' : 'elle a'} été saisie{pl(res.lignes.inconnues.length)} dans Modelo, corrigez l’identifiant dans le fichier de retour, puis rechargez-le.</p>}
+          {res.incomplets?.length > 0 && <p className="text-xs text-amber-800 mt-1">{res.incomplets.length} contact{pl(res.incomplets.length)} dont toutes les lignes ne sont pas revenues (n° {res.incomplets.join(', ')}) : les lignes manquantes repartiront dans le prochain fichier.</p>}
+          {res.lignes?.dates_reprises > 0 && <p className="text-xs text-quai-muted mt-1">{res.lignes.dates_reprises} ligne{pl(res.lignes.dates_reprises)} revenue{pl(res.lignes.dates_reprises)} sans date « jusqu_a » lisible : la date gardée à la sortie du fichier a été utilisée.</p>}
+          {res.creations_sans_zones?.length > 0 && <p className="text-xs text-red-800 mt-1">{res.creations_sans_zones.map(c => `Recherche créée sous le n° ${c.numero} (contact n° ${c.id_contact}), mais ses zones ne sont pas enregistrées.`).join(' ')} Elle ne sera pas redemandée : tracez les zones à la main dans Modelo.</p>}
+          {res.lignes?.arretees?.length > 0 && <p className="text-xs text-amber-800 mt-1">{res.lignes.arretees.length} ligne{pl(res.lignes.arretees.length)} en échec pour la deuxième fois : voir « En attente de votre décision ».</p>}</div>}
         {/* Les échecs restent affichés tant qu'ils ne sont pas repassés. */}
-        {etat?.echecs?.length > 0 && (
-          <div className="mt-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2">
-            <p className="text-sm font-medium text-red-800">{etat.echecs.length} échec{etat.echecs.length > 1 ? 's' : ''} au dernier retour : ces personnes restent à reporter</p>
-            <ul className="text-xs text-red-800 mt-1 space-y-0.5">{etat.echecs.map(m => <li key={m.id_contact}>{m.prenom} {m.nom} (n° {m.id_contact}) : {m.motif || 'sans motif'}</li>)}</ul>
+        {/* Les lignes en échec une fois (elles repartiront), puis les échecs par
+            personne des retours à l'ancien format. */}
+        {(() => {
+          const lignes = etat?.lignes?.en_echec || []
+          const dejaDits = new Set(lignes.map(l => l.id_contact))
+          const personnes = (etat?.echecs || []).filter(m => !dejaDits.has(m.id_contact))
+          if (!lignes.length && !personnes.length) return null
+          const n = lignes.length + personnes.length
+          return (
+            <div className="mt-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2" data-echecs>
+              <p className="text-sm font-medium text-red-800">{n} échec{pl(n)} au dernier retour : ces personnes restent à reporter</p>
+              <ul className="text-xs text-red-800 mt-1 space-y-0.5">
+                {lignes.map(l => <li key={l.id_ligne}>{l.prenom} {l.nom} (n° {l.id_contact}) · {natureLigne(l)} : {l.motif || 'sans motif'}. Cette ligne repartira seule.</li>)}
+                {personnes.map(m => <li key={m.id_contact}>{m.prenom} {m.nom} (n° {m.id_contact}) : {m.motif || 'sans motif'}</li>)}
+              </ul>
+            </div>
+          )
+        })()}
+        {etat?.lignes?.creations_sans_zones?.length > 0 && (
+          <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2" data-sans-zones>
+            <p className="text-sm font-medium text-quai-navy">{etat.lignes.creations_sans_zones.length} recherche{pl(etat.lignes.creations_sans_zones.length)} créée{pl(etat.lignes.creations_sans_zones.length)} dans Modelo sans {etat.lignes.creations_sans_zones.length > 1 ? 'leurs' : 'ses'} zones</p>
+            <p className="text-[11px] text-quai-muted mt-0.5">La recherche existe dans Modelo et ne sera pas redemandée. Ses zones ne sont pas enregistrées : tracez-les à la main dans Modelo. Cette mention reste affichée trente jours.</p>
+            <ul className="text-xs text-quai-navy mt-1 space-y-0.5">{etat.lignes.creations_sans_zones.map(c => <li key={c.id_ligne}>{c.prenom} {c.nom} (n° {c.id_contact}) · recherche n° {c.numero}</li>)}</ul>
           </div>
         )}
       </div>
@@ -448,8 +567,11 @@ export function ReportBandeau({ onDetail }) {
     } catch (e) { err(e) } finally { setEnvoi(false) }
   }
   const n = d?.contacts || 0
+  // Ce qui ne partira pas dans le fichier : lignes retenues par un archivage à
+  // valider, lignes arrêtées en attente d'une décision.
+  const retenues = d?.retenues?.lignes || 0, aDecider = d?.arretees || 0
   return (
-    <div className={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center gap-2 ${n || bloque ? 'bg-amber-50 border-amber-200' : 'bg-white border-quai-border'}`}>
+    <div className={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center gap-2 ${n || bloque || retenues || aDecider ? 'bg-amber-50 border-amber-200' : 'bg-white border-quai-border'}`}>
       {/* Sur téléphone, le texte prend toute la ligne et les boutons passent dessous. */}
       <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
         <div className="text-sm font-semibold text-quai-navy">Report dans Modelo</div>
@@ -457,17 +579,20 @@ export function ReportBandeau({ onDetail }) {
           {bloque ? `${bloque.attente} archivage${bloque.attente > 1 ? 's' : ''} à valider avant de pouvoir reporter.`
             : !d ? 'Chargement…'
             : n ? <><b className="text-quai-navy">{n}</b> contact{n > 1 ? 's' : ''} avec du nouveau à reporter ({d.fiches} ligne{d.fiches > 1 ? 's' : ''}).</>
+            : retenues || aDecider ? 'Aucune ligne ne peut partir pour l’instant.'
             : 'Tout est reporté.'}
+          {retenues > 0 && <span className="block text-amber-800">{retenues} ligne{pl(retenues)} attend{retenues > 1 ? 'ent' : ''} la validation d’un archivage.</span>}
+          {aDecider > 0 && <span className="block text-amber-800">{aDecider} ligne{pl(aDecider)} en échec deux fois : en attente de votre décision.</span>}
         </div>
       </div>
-      {bloque
+      {bloque || (retenues > 0 && !n)
         ? <button onClick={onDetail} className="btn-primary btn-sm">Valider les archivages</button>
         : <button onClick={telecharger} disabled={!n} className="btn-primary btn-sm inline-flex items-center gap-1.5 disabled:opacity-40"><Icon name="download" size="sm" /> Télécharger{n ? ` (${n})` : ''}</button>}
       <label className={`btn-secondary btn-sm inline-flex items-center gap-1.5 cursor-pointer ${envoi ? 'opacity-40' : ''}`}>
         <Icon name="upload" size="sm" /> Importer le retour
         <input type="file" accept=".csv,.txt" className="hidden" onChange={importer} disabled={envoi} />
       </label>
-      {onDetail && !bloque && <button onClick={onDetail} className="text-xs text-quai-muted underline py-2">Détail</button>}
+      {onDetail && !bloque && !(retenues > 0 && !n) && <button onClick={onDetail} className="text-xs text-quai-muted underline py-2">{aDecider ? 'Trancher' : retenues ? 'Valider les archivages' : 'Détail'}</button>}
     </div>
   )
 }
@@ -597,9 +722,10 @@ function CreationsEnAttente() {
     <div className="mt-3 rounded-xl bg-quai-light border border-quai-border px-3 py-2.5" data-creations>
       <p className="text-sm font-medium text-quai-navy"><span className="text-[11px] bg-quai-gold text-quai-navy rounded-full px-2 py-0.5 mr-1.5">Création</span>
         {d.creations.length} nouveau{d.creations.length > 1 ? 'x' : ''} projet{d.creations.length > 1 ? 's' : ''} à créer dans Modelo</p>
-      <p className="text-[11px] text-quai-muted mt-0.5">{d.envoi_ouvert ? 'Ils partent dans le prochain fichier de report, sur une ligne « créer la recherche ». Ils restent ici tant que le retour n’a pas rendu leur numéro Modelo.' : 'En attente : la création par Exploration Modelo n’est pas encore ouverte. Ils sont décrits dans la note du contact, rien n’est perdu.'}</p>
+      <p className="text-[11px] text-quai-muted mt-0.5">{d.envoi_ouvert ? (d.creations.every(c => c.suivi && c.suivi !== 'A_PARTIR') ? 'Aucun ne part dans le prochain fichier de report : voir la mention sur chaque projet.' : `Ils partent dans le prochain fichier de report, sur une ligne « créer la recherche »${d.creations.some(c => c.suivi && c.suivi !== 'A_PARTIR') ? ', sauf mention contraire ci-dessous' : ''}. Ils restent ici tant que le retour n’a pas rendu leur numéro Modelo.`) : 'En attente : la création par Exploration Modelo n’est pas encore ouverte. Ils sont décrits dans la note du contact, rien n’est perdu.'}</p>
       <ul className="mt-1.5 text-xs text-quai-navy space-y-0.5">
-        {d.creations.map(c => <li key={c.id_fiche}><b>{c.prenom} {c.nom}</b> · {c.resume || 'projet à préciser'} <span className="text-quai-muted">· saisi le {jj(c.creee_le)} par {c.creee_par}</span></li>)}
+        {d.creations.map(c => <li key={c.id_fiche}><b>{c.prenom} {c.nom}</b> · {c.resume || 'projet à préciser'} <span className="text-quai-muted">· saisi le {jj(c.creee_le)} par {c.creee_par}</span>
+          {c.suivi === 'ARRETEE' && <span className="text-amber-800"> · création en échec deux fois : ne part plus, en attente de votre décision (renvoyer, ou saisir le numéro si vous l’avez créée dans Modelo)</span>}</li>)}
       </ul>
     </div>
   )

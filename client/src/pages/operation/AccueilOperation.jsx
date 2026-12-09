@@ -90,7 +90,8 @@ export default function AccueilOperation({ acces, bilan, onCommencer, estPilote 
             ? 'border-amber-300 bg-amber-50 text-quai-navy' : 'border-quai-border bg-white text-quai-muted'}`}>
             {acces.modelo_a_reporter
               ? <><b>{acces.modelo_a_reporter}</b> fiche{acces.modelo_a_reporter > 1 ? 's' : ''} avec du nouveau à reporter dans Modelo <span className="text-quai-muted">· Listing → Report dans Modelo</span></>
-              : 'Modelo à jour : rien à reporter.'}
+              : acces.modelo_a_decider ? 'Aucune fiche ne peut partir dans Modelo pour l’instant.' : 'Modelo à jour : rien à reporter.'}
+            {acces.modelo_a_decider > 0 && <span className="block text-amber-800">{acces.modelo_a_decider} note{acces.modelo_a_decider > 1 ? 's' : ''} en échec deux fois : en attente de votre décision (Listing → Report dans Modelo).</span>}
           </div>
         )}
 

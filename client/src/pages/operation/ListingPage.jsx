@@ -338,7 +338,11 @@ function resteAReporter(l) {
 // reportées. Le report lui-même se fait dans le navigateur de Loïck.
 const COLS_REPORT = ['id_modelo', 'nom', 'prenom', 'agent', 'date_note', 'commentaire', 'stop_tel', 'stop_mail',
   'email_avant', 'email_apres', 'tel_port_avant', 'tel_port_apres', 'tel_fixe_avant', 'tel_fixe_apres',
-  'adresse_avant', 'adresse_apres', 'cp_avant', 'cp_apres', 'commune_avant', 'commune_apres', 'a_proposer_a_loick', 'jusqu_a']
+  'adresse_avant', 'adresse_apres', 'cp_avant', 'cp_apres', 'commune_avant', 'commune_apres', 'a_proposer_a_loick', 'jusqu_a',
+  // L'identifiant de la ligne (08/12/2026), tout à la fin : à recopier tel quel dans le retour.
+  'id_ligne']
+// Pourquoi une note est classée sans être reportée : le motif est obligatoire.
+const MOTIFS_CLASSEMENT = ['Saisie à la main dans Modelo', 'N’a pas à figurer dans Modelo', 'Autre']
 const COLS_RECO = ['id_modelo', 'client', 'agent', 'nom', 'tel', 'email', 'motif', 'qui_fait_le_lien']
 const echCsv = (v) => { const x = v == null ? '' : String(v); return /[";\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x }
 function telechargerCsv(nom, cols, lignes) {
@@ -365,14 +369,42 @@ function lireCsv(texte) {
 
 function ReportModelo({ nb, onRetour }) {
   const [envoi, setEnvoi] = useState(false)
+  // Ce que le prochain fichier contiendra vraiment, et les fiches arrêtées
+  // (deux échecs) qui attendent une décision. Lecture seule : rien n'est
+  // enregistré tant qu'on n'exporte pas le fichier des fiches.
+  const [suivi, setSuivi] = useState(null)
+  const chargerSuivi = () => api.get('/operation/modelo/a-reporter').then(r => setSuivi({ n: r.data.fiches.length, arretees: r.data.arretees || [], classees: r.data.classees || [], compteRendu: r.data.compte_rendu || null })).catch(() => {})
+  useEffect(() => { chargerSuivi() }, [nb])
   const jour = new Date().toISOString().slice(0, 10)
+  const n = suivi ? suivi.n : nb
+  const arretees = suivi?.arretees || []
+
+  // Une fiche arrêtée : la renvoyer, ou la classer sans la reporter (motif
+  // obligatoire). Chaque geste se confirme dans un panneau sous la fiche.
+  const [panneau, setPanneau] = useState(null)
+  const ouvrir = (type, l) => setPanneau({ type, l, choix: MOTIFS_CLASSEMENT[0], texte: '', erreur: null })
+  const valider = async () => {
+    const { type, l } = panneau
+    let corps = {}
+    if (type === 'classer') {
+      const motif = panneau.choix === 'Autre' ? panneau.texte.trim() : panneau.choix
+      if (!motif) return setPanneau(x => ({ ...x, erreur: 'Indiquez le motif.' }))
+      corps = { motif }
+    }
+    try {
+      await api.post(`/operation/modelo/lignes/${l.id_ligne}/${type}`, corps)
+      toast.success(type === 'renvoyer' ? 'Note renvoyée.' : 'Note classée sans être reportée.'); setPanneau(null); chargerSuivi(); onRetour?.()
+    } catch (e) { setPanneau(x => ({ ...x, erreur: e.response?.data?.error || e.messageLisible || 'Action impossible.' })) }
+  }
 
   const exporter = async (quoi) => {
     try {
-      const r = await api.get('/operation/modelo/a-reporter')
+      // Seul l'export des fiches enregistre les lignes comme sorties.
+      const r = await api.get('/operation/modelo/a-reporter', quoi === 'fiches' ? { params: { enregistrer: 1 } } : undefined)
       if (quoi === 'fiches') {
         if (!r.data.fiches.length) return toast('Rien à reporter')
         telechargerCsv(`modelo-a-reporter-${jour}.csv`, COLS_REPORT, r.data.fiches)
+        chargerSuivi()
       } else {
         if (!r.data.recommandations.length) return toast('Aucune recommandation')
         telechargerCsv(`modelo-recommandations-${jour}.csv`, COLS_RECO, r.data.recommandations)
@@ -388,11 +420,13 @@ function ReportModelo({ nb, onRetour }) {
       try {
         const lignes = lireCsv(String(lecteur.result))
         if (!lignes.length || !('id_modelo' in lignes[0]) || !('statut' in lignes[0]))
-          return toast.error('Colonnes attendues : id_modelo ; statut ; motif_echec ; champs_modifies ; horodatage')
+          return toast.error('Colonnes attendues : id_modelo ; statut ; motif_echec ; champs_modifies ; horodatage ; id_ligne')
         setEnvoi(true)
         const r = await api.post('/operation/modelo/retour', { lignes })
         toast.success(`${r.data.reportees} reportée${r.data.reportees > 1 ? 's' : ''}, ${r.data.echecs} en échec${r.data.inconnues.length ? `, ${r.data.inconnues.length} inconnue(s)` : ''}`, { duration: 6000 })
-        onRetour?.()
+        if (r.data.lignes_inconnues?.length) toast.error(`${r.data.lignes_inconnues.length} ligne(s) non prise(s) en compte : identifiant de ligne inconnu (${r.data.lignes_inconnues.join(', ')}).`, { duration: 12000 })
+        if (r.data.arretees?.length) toast.error(`${r.data.arretees.length} fiche(s) en échec pour la deuxième fois : en attente de votre décision.`, { duration: 12000 })
+        chargerSuivi(); onRetour?.()
       } catch (e) { toast.error(e.messageLisible || 'Import impossible') }
       finally { setEnvoi(false) }
     }
@@ -404,11 +438,11 @@ function ReportModelo({ nb, onRetour }) {
       <div className="min-w-0 flex-1">
         <div className="text-sm font-semibold text-quai-navy">Report dans Modelo</div>
         <div className="text-[11px] text-quai-muted leading-snug">
-          {nb ? `${nb} fiche${nb > 1 ? 's' : ''} avec du nouveau depuis le dernier report.` : 'Tout est reporté.'}
+          {n ? `${n} fiche${n > 1 ? 's' : ''} avec du nouveau depuis le dernier report.` : arretees.length ? 'Aucune fiche ne peut partir pour l’instant.' : 'Tout est reporté.'}
           {' '}Export, saisie dans Modelo, puis import du fichier de retour pour marquer les fiches.
         </div>
       </div>
-      <button onClick={() => exporter('fiches')} disabled={!nb}
+      <button onClick={() => exporter('fiches')} disabled={!n}
         className="text-xs px-3 py-2 rounded-lg bg-quai-navy text-white inline-flex items-center gap-1.5 disabled:opacity-40">
         <Icon name="file-down" size="sm" /> À reporter
       </button>
@@ -420,6 +454,56 @@ function ReportModelo({ nb, onRetour }) {
         <Icon name="file-up" size="sm" /> Importer le retour
         <input type="file" accept=".csv,.txt" className="hidden" onChange={importerRetour} disabled={envoi} />
       </label>
+      {/* Les fiches en échec deux fois : elles ne partent plus tant que l'administrateur n'a pas tranché. */}
+      {arretees.length > 0 && (
+        <div className="basis-full rounded-lg bg-amber-50 border border-amber-200 px-3 py-2" data-a-decider>
+          <div className="text-xs font-semibold text-quai-navy">En attente de votre décision ({arretees.length})</div>
+          <div className="text-[11px] text-quai-muted">Ces notes ont échoué deux fois au report. Elles ne sont plus dans le fichier. Tant que vous n’avez pas tranché, rien de nouveau ne part pour ces fiches, même après un nouvel appel.</div>
+          <ul className="mt-1 divide-y divide-amber-200/70">
+            {arretees.map(l => (
+              <li key={l.id_ligne} className="py-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="flex-1 min-w-[10rem]"><b>{l.prenom} {l.nom}</b> ({l.id_modelo}) · {l.echecs} échecs · dernier motif : {l.motif || 'sans motif'}</span>
+                  <button onClick={() => ouvrir('renvoyer', l)} className="px-2.5 py-1.5 rounded-lg border border-quai-border bg-white text-quai-navy">Renvoyer</button>
+                  <button onClick={() => ouvrir('classer', l)} className="px-2.5 py-1.5 rounded-lg border border-quai-border bg-white text-quai-navy">Classer sans reporter</button>
+                </div>
+                {panneau?.l.id_ligne === l.id_ligne && (
+                  <div className="mt-1.5 rounded-lg bg-white border border-quai-border px-3 py-2" data-panneau={panneau.type}>
+                    {panneau.type === 'renvoyer'
+                      ? <p>Renvoyer cette note ? Elle partira dans le prochain fichier de report, avec les appels passés depuis s’il y en a.</p>
+                      : <p>Cette ligne ne partira pas dans Modelo : ni la note, ni les changements de coordonnées ou de stop. Quand toutes les lignes de son fichier sont traitées, l’agent voit la mise à jour Modelo comme faite. À utiliser si vous l’avez saisie vous-même dans Modelo, ou si elle n’a pas à y figurer.</p>}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      {panneau.type === 'classer' && <label className="text-quai-muted">Motif (obligatoire)
+                        <select className="ml-2 rounded-lg border border-quai-border px-2 py-1.5 text-quai-navy" value={panneau.choix} onChange={e => setPanneau(x => ({ ...x, choix: e.target.value, erreur: null }))}>
+                          {MOTIFS_CLASSEMENT.map(m => <option key={m} value={m}>{m}</option>)}
+                        </select></label>}
+                      {panneau.type === 'classer' && panneau.choix === 'Autre' && <input className="flex-1 min-w-[10rem] rounded-lg border border-quai-border px-2 py-1.5" placeholder="Précisez" maxLength={300} value={panneau.texte} onChange={e => setPanneau(x => ({ ...x, texte: e.target.value, erreur: null }))} />}
+                      <button onClick={valider} className="px-2.5 py-1.5 rounded-lg bg-quai-navy text-white">{panneau.type === 'renvoyer' ? 'Renvoyer' : 'Classer sans reporter'}</button>
+                      <button onClick={() => setPanneau(null)} className="text-quai-muted underline py-1.5">Annuler</button>
+                    </div>
+                    {panneau.erreur && <p className="text-red-800 mt-1" role="alert">{panneau.erreur}</p>}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {/* Le compte rendu du dernier retour, gardé par le serveur : ce qui n'a pas été pris reste visible. */}
+      {suivi?.compteRendu && (suivi.compteRendu.lignes_inconnues?.length > 0 || suivi.compteRendu.inconnues?.length > 0 || suivi.compteRendu.dates_reprises > 0) && (
+        <div className="basis-full text-[11px] text-quai-muted" data-compte-rendu>
+          Dernier retour importé le {String(suivi.compteRendu.le || '').slice(0, 10).split('-').reverse().join('/')}{suivi.compteRendu.par ? ` par ${suivi.compteRendu.par}` : ''} : {suivi.compteRendu.reportees} reportée{suivi.compteRendu.reportees > 1 ? 's' : ''}, {suivi.compteRendu.echecs} en échec.
+          {suivi.compteRendu.lignes_inconnues?.length > 0 && <span className="block text-red-800">{suivi.compteRendu.lignes_inconnues.length} ligne{suivi.compteRendu.lignes_inconnues.length > 1 ? 's' : ''} non prise{suivi.compteRendu.lignes_inconnues.length > 1 ? 's' : ''} en compte, identifiant de ligne inconnu : {suivi.compteRendu.lignes_inconnues.join(', ')}. Si {suivi.compteRendu.lignes_inconnues.length > 1 ? 'elles ont' : 'elle a'} été saisie{suivi.compteRendu.lignes_inconnues.length > 1 ? 's' : ''} dans Modelo, corrigez l’identifiant dans le fichier de retour, puis rechargez-le.</span>}
+          {suivi.compteRendu.inconnues?.length > 0 && <span className="block text-red-800">{suivi.compteRendu.inconnues.length} fiche{suivi.compteRendu.inconnues.length > 1 ? 's' : ''} inconnue{suivi.compteRendu.inconnues.length > 1 ? 's' : ''} : {suivi.compteRendu.inconnues.join(', ')}.</span>}
+          {suivi.compteRendu.dates_reprises > 0 && <span className="block">{suivi.compteRendu.dates_reprises} ligne{suivi.compteRendu.dates_reprises > 1 ? 's' : ''} revenue{suivi.compteRendu.dates_reprises > 1 ? 's' : ''} sans date « jusqu_a » reconnue : la date gardée à la sortie du fichier a été utilisée.</span>}
+        </div>
+      )}
+      {suivi?.classees?.length > 0 && (
+        <details className="basis-full text-[11px] text-quai-muted" data-classees>
+          <summary className="cursor-pointer">{suivi.classees.length} note{suivi.classees.length > 1 ? 's' : ''} classée{suivi.classees.length > 1 ? 's' : ''} sans être reportée{suivi.classees.length > 1 ? 's' : ''}</summary>
+          <ul className="mt-1 space-y-0.5">{suivi.classees.map(c => <li key={c.id_ligne}>{c.prenom} {c.nom} ({c.id_modelo}) · le {String(c.le || '').slice(0, 10).split('-').reverse().join('/')} par {c.par || '?'} · motif : {c.motif || 'non indiqué'}</li>)}</ul>
+        </details>
+      )}
     </div>
   )
 }

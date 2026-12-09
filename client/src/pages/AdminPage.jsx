@@ -381,6 +381,7 @@ const TYPES_ACTIVITE = {
   EXCLUSION: 'Fiche exclue', VERIFICATION: 'Identité tranchée', AGENCE: 'Agence changée',
   APPEL_EFFACE: 'Appel effacé', IMPORT: 'Import', IMPORT_EXCLUS: 'Import des exclus',
   APPEL_ACQUEREUR: 'Appel Mission Acquéreurs', MODELO_RETOUR: 'Retour Modelo',
+  MODELO_LIGNE_RENVOYEE: 'Ligne de report renvoyée', MODELO_LIGNE_CLASSEE: 'Ligne de report classée sans être reportée', MODELO_NUMERO_SAISI: 'Numéro Modelo saisi pour une recherche créée',
 }
 const ISSUES_LIBELLES = {
   JOINT: 'joint', REPONDEUR: 'répondeur', PAS_DE_REPONSE: 'pas de réponse', FAUX_NUMERO: 'faux numéro',

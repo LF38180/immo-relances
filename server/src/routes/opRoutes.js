@@ -17,6 +17,7 @@ const I = require('../utils/opImport');
 const D = require('../utils/opDemo');
 const { journaliser } = require('../utils/journal');
 const M = require('../utils/opModelo');
+const L = require('../utils/modeloLignes');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -232,7 +233,11 @@ router.get('/mon-acces', (req, res) => {
     agence: moi.agence,
     sans_courrier: sansCourrier,
     // Le pont Modelo, sur l'accueil de l'admin : ce qui attend un report.
-    modelo_a_reporter: moi.role === 'admin' ? M.fichesAReporter().fiches.length : null,
+    // (Vu par l'administrateur seul.) Ce que le prochain fichier contiendra ;
+    // à part, les fiches arrêtées qui attendent sa décision.
+    modelo_a_reporter: moi.role === 'admin' ? M.apercu().fiches.length : null,
+    // (Ce champ n'existe que dans la réponse de l'administrateur.)
+    ...(moi.role === 'admin' ? { modelo_a_decider: M.apercu().arretees.length } : {}),
     bilan: {
       total: bilan.total || 0,
       restants: bilan.restants || 0,
@@ -1381,7 +1386,10 @@ router.get('/listing', pilotage, (req, res) => {
   // « À reporter » : la même règle que l'export Modelo, calculée par lui.
   // Le listing avait sa propre règle, qui ignorait les sans-réponse et les
   // SMS : 5 fiches à côté du bouton, 13 sur l'accueil (13/11).
-  const aReporter = new Set(M.fichesAReporter().fiches.map(f => f.id_modelo));
+  // Pour l'administrateur (seul à voir la pastille « À reporter dans Modelo »
+  // et le panneau du report) : les fiches du prochain fichier, pour que les
+  // deux donnent le même nombre. Pour les autres : inchangé.
+  const aReporter = new Set((moi.role === 'admin' ? M.apercu().fiches : M.fichesAReporter().fiches).map(f => f.id_modelo));
   const avecEtat = lignes.map(l => ({ ...l, etat: etat(l), a_reporter: aReporter.has(l.id_modelo) }));
   const compte = {};
   avecEtat.forEach(l => { compte[l.etat] = (compte[l.etat] || 0) + 1; });
@@ -1467,9 +1475,50 @@ router.post('/import', requireRole('admin'), (req, res) => {
 // conversation qui saisit dans Modelo ; puis le retour de cette saisie, qui
 // marque les fiches reportées. Admin seulement : le report se fait avec le
 // compte Modelo de Loïck.
+// Depuis le 08/12/2026 chaque fiche du report porte un `id_ligne` (dernière
+// colonne du fichier), à recopier dans le retour. Lire ne change rien : les
+// lignes ne sont enregistrées comme sorties qu'avec `?enregistrer=1`, que seul
+// l'export du fichier des fiches envoie (pas celui des recommandations, ni le
+// simple affichage). Sans lui, une fiche jamais sortie a un `id_ligne` vide.
+// `arretees` : les fiches en échec deux fois, qui ne sortent plus et attendent
+// une décision.
 router.get('/modelo/a-reporter', requireRole('admin'), (req, res) => {
-  res.json(M.fichesAReporter());
+  const enregistrer = req.query.enregistrer === '1';
+  const suivi = M.fichesSuivies({ enregistrer });
+  // Le fichier sort : aucun appel ne doit pouvoir s'écrire, après lui, dans la
+  // seconde du dernier élément qu'il contient (il ne serait jamais reporté).
+  if (enregistrer) L.attendreApres(suivi.fiches.map(f => f.jusqu_a || '').sort().pop());
+  // Le compte rendu du dernier retour chargé, pour l'écran.
+  const dernier = db.prepare("SELECT le, par, compte_rendu FROM modelo_retours WHERE mission = 'OPE' ORDER BY id DESC LIMIT 1").get();
+  let compte_rendu = null; try { compte_rendu = dernier?.compte_rendu ? { le: dernier.le, par: dernier.par, ...JSON.parse(dernier.compte_rendu) } : null; } catch { /* illisible : rien */ }
+  res.json({ ...suivi, compte_rendu });
 });
+
+// La décision de l'administrateur sur une fiche arrêtée (deux échecs).
+// « Renvoyer » : elle repart au prochain report, compteur à zéro. « Classer sans
+// reporter » : la note ne partira pas dans Modelo ; la fiche est tenue pour à
+// jour jusqu'à la date de cette note, et ce qui arrive ensuite repart
+// normalement. Comme cette date est celle que le conseiller lit sur la fiche
+// (« Mise à jour Modelo faite le… »), un motif est exigé et gardé.
+const deciderLigne = (choix) => (req, res) => {
+  const moi = identite(req);
+  const ligne = L.parId(req.params.id_ligne);
+  if (!ligne || ligne.mission !== 'OPE') return res.status(404).json({ error: 'Ligne de report introuvable' });
+  if (!L.arretee(ligne)) return res.status(409).json({ error: 'Cette ligne n’attend pas de décision.' });
+  const motif = String(req.body?.motif || '').trim().slice(0, 500) || null;
+  if (choix === 'CLASSER' && !motif) return res.status(400).json({ error: 'Indiquez pourquoi cette note est classée sans être reportée.' });
+  db.transaction(() => {
+    L.decider(ligne, choix, moi?.nom_complet || null, motif);
+    // La date de report ne recule jamais, et n'avance que si la fiche en est
+    // toujours au même point qu'à la sortie de la note.
+    if (choix === 'CLASSER' && ligne.jusqu_a) db.prepare(`UPDATE op_contacts SET modelo_reporte_le = ? WHERE id_modelo = ? AND COALESCE(modelo_reporte_le, '') = ? AND ? > COALESCE(modelo_reporte_le, '')`)
+      .run(ligne.jusqu_a, ligne.id_ref, ligne.depuis, ligne.jusqu_a);
+  })();
+  journaliser(moi, choix === 'RENVOYER' ? 'MODELO_LIGNE_RENVOYEE' : 'MODELO_LIGNE_CLASSEE', { id_modelo: ligne.id_ref, details: { id_ligne: ligne.id_ligne, motif } });
+  res.json({ ok: true, id_ligne: ligne.id_ligne, statut: L.parId(ligne.id_ligne).statut });
+};
+router.post('/modelo/lignes/:id_ligne/renvoyer', requireRole('admin'), deciderLigne('RENVOYER'));
+router.post('/modelo/lignes/:id_ligne/classer', requireRole('admin'), deciderLigne('CLASSER'));
 
 // Mail récap aux agents : les chiffres de l'appli, mis en page. Admin.
 router.get('/mail-recap', requireRole('admin'), (req, res) => {
@@ -1485,23 +1534,78 @@ router.post('/modelo/retour', requireRole('admin'), (req, res) => {
   const existe = db.prepare('SELECT id_modelo FROM op_contacts WHERE id_modelo = ?');
   const inserer = db.prepare(`INSERT INTO op_modelo_reports (id_modelo, le, statut, motif, champs, par) VALUES (?, ?, ?, ?, ?, ?)`);
   const marquer = db.prepare(`UPDATE op_contacts SET modelo_reporte_le = ? WHERE id_modelo = ?`);
-  let reportees = 0, echecs = 0; const inconnues = [];
+  const depuis = db.prepare('SELECT modelo_reporte_le d FROM op_contacts WHERE id_modelo = ?');
+  // Un retour qui porte des `id_ligne` n'est pris qu'une fois (comme pour la
+  // Mission Acquéreurs). Un retour à l'ancien format reste rechargeable, comme avant.
+  const parLigne = lignes.some(l => String(l?.id_ligne || '').trim());
+  const empreinte = require('crypto').createHash('sha1').update(JSON.stringify(lignes)).digest('hex');
+  if (parLigne) {
+    const deja = db.prepare("SELECT le, par FROM modelo_retours WHERE mission = 'OPE' AND empreinte = ? AND par_ligne = 1").get(empreinte);
+    if (deja) return res.status(409).json({ error: `Ce fichier de retour a déjà été chargé le ${deja.le.slice(8, 10)}/${deja.le.slice(5, 7)}/${deja.le.slice(0, 4)}${deja.par ? ` par ${deja.par}` : ''}. Rien n’a été modifié.` });
+  }
+  let reportees = 0, echecs = 0, dejaReportees = 0, datesReprises = 0, reponse = null; const inconnues = [], lignesInconnues = [], arretees = [];
+  const maintenant = db.prepare("SELECT datetime('now') d").get().d;
   db.transaction(() => {
     for (const l of lignes) {
       const id = String(l.id_modelo || '').trim();
       if (!id || !existe.get(id)) { inconnues.push(id); continue; }
       const statut = /^report/i.test(String(l.statut || '')) ? 'REPORTE' : 'ECHEC';
+      // Marquage par ligne (08/12/2026) : la ligne du retour porte l'`id_ligne`
+      // du fichier de report. Sans lui (ancien format), tout se passe comme
+      // avant, fiche par fiche.
+      const idLigne = String(l.id_ligne || '').trim();
+      let suivie = null;
+      if (idLigne) {
+        suivie = L.parId(idLigne);
+        // Un identifiant inconnu, ou qui n'est pas celui de cette fiche : on n'y touche pas.
+        if (!suivie || suivie.mission !== 'OPE' || suivie.id_ref !== id) { lignesInconnues.push(idLigne); continue; }
+        // Déjà reportée ou classée (un retour arrivé après coup) : elle le
+        // reste, et la date de report ne bouge pas.
+        if (L.traitee(suivie)) { dejaReportees++; continue; }
+      }
       // L'horodatage du retour est celui de la saisie Modelo (local) ; à
       // défaut, maintenant. Le marquage utilise la date « jusqu_a » de l'export
       // si elle est fournie : tout ce qui est arrivé après reste à reporter.
       const le = String(l.horodatage || '').trim() || new Date().toISOString().slice(0, 19).replace('T', ' ');
       inserer.run(id, le, statut, String(l.motif_echec || '').trim() || null, String(l.champs_modifies || '').trim() || null, moi?.nom_complet || null);
-      if (statut === 'REPORTE') { marquer.run(String(l.jusqu_a || '').trim() || new Date().toISOString().slice(0, 19).replace('T', ' '), id); reportees++; }
+      if (suivie) {
+        const n = L.noterRetour(suivie, statut, l.motif_echec);
+        if (statut === 'REPORTE') {
+          // Sans « jusqu_a » dans le retour, celui de la ligne telle qu'elle est sortie.
+          // La date de report ne recule jamais : le retour d'un fichier plus ancien
+          // que le dernier pris en compte marque sa ligne, sans faire repartir la
+          // note saisie depuis. (Ancien format, plus bas : inchangé.)
+          // La date du retour n'est prise que si elle est lisible (formats d'un
+          // tableur compris), pas dans le futur, et bien celle d'une sortie de
+          // cette ligne ; sinon, la date gardée à la sortie de la ligne.
+          const lue = L.dateRetour(l.jusqu_a);
+          const jusqua = L.emissionDe(suivie, lue && lue <= maintenant ? lue : null) || maintenant;
+          if (String(l.jusqu_a || '').trim() !== jusqua) datesReprises++;
+          if (jusqua > (depuis.get(id).d || '')) marquer.run(jusqua, id);
+          reportees++;
+        } else {
+          echecs++;
+          // Deuxième échec : la ligne ne sortira plus, elle attend une décision.
+          if (n.effet === 'ARRETEE') arretees.push({ id_ligne: idLigne, id_modelo: id, motif: n.ligne.motif });
+        }
+        continue;
+      }
+      if (statut === 'REPORTE') {
+        const avant = depuis.get(id).d || '';
+        const jusqua = String(l.jusqu_a || '').trim() || new Date().toISOString().slice(0, 19).replace('T', ' ');
+        marquer.run(jusqua, id); reportees++;
+        // La ligne suivie de cette fiche, s'il y en a une, est reportée elle
+        // aussi (table modelo_lignes seulement ; rien d'autre ne change ici).
+        if (jusqua !== avant) L.solder('OPE', id, avant);
+      }
       else echecs++;
     }
+    reponse = { ok: true, reportees, echecs, inconnues, arretees, lignes_inconnues: lignesInconnues, deja_reportees: dejaReportees, dates_reprises: datesReprises };
+    // Gardé avec son compte rendu ; seul un retour qui porte des `id_ligne` est refusé la deuxième fois.
+    db.prepare("INSERT INTO modelo_retours (mission, empreinte, par, lignes, par_ligne, compte_rendu) VALUES ('OPE', ?, ?, ?, ?, ?)").run(empreinte, moi?.nom_complet || null, lignes.length, parLigne ? 1 : 0, JSON.stringify(reponse));
   })();
-  journaliser(moi, 'MODELO_RETOUR', { details: { reportees, echecs, inconnues: inconnues.length } });
-  res.json({ ok: true, reportees, echecs, inconnues });
+  journaliser(moi, 'MODELO_RETOUR', { details: { reportees, echecs, inconnues: inconnues.length, ...(parLigne ? { par_ligne: true, arretees: arretees.length } : {}) } });
+  res.json(reponse);
 });
 
 // --- Pilotage ---------------------------------------------------------------
@@ -1586,7 +1690,9 @@ router.get('/pilotage', pilotage, (req, res) => {
     // les deux compteurs restent à zéro.
     modelo: moi.role === 'admin' ? {
       reportees: db.prepare('SELECT COUNT(*) n FROM op_contacts WHERE modelo_reporte_le IS NOT NULL').get().n,
-      a_reporter: M.fichesAReporter().fiches.length,
+      // Ce que le prochain fichier contiendra (une fiche arrêtée n'y est pas),
+      // et à part les fiches qui attendent une décision de l'administrateur.
+      ...(() => { const s = M.apercu(); return { a_reporter: s.fiches.length, a_decider: s.arretees.length }; })(),
       dernier_passage: db.prepare("SELECT MAX(le) le FROM op_modelo_reports WHERE statut = 'REPORTE'").get().le,
     } : null,
 

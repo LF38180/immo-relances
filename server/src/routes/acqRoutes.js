@@ -11,6 +11,7 @@ const { dateValide } = require('../utils/paris');
 const A = require('../utils/acqRegles');
 const I = require('../utils/acqImport');
 const M = require('../utils/acqModelo');
+const L = require('../utils/modeloLignes');
 const { journaliser } = require('../utils/journal');
 const { cleTel } = require('../blocs');
 
@@ -163,7 +164,13 @@ router.get('/accueil', acces, (req, res) => {
       AND NOT EXISTS (SELECT 1 FROM acq_appels a WHERE a.id_contact = c.id_contact AND a.horodatage > c.modelo_reporte_le)`),
     en_attente_modelo: n(`SELECT COUNT(*) n FROM acq_contacts c WHERE ${where}
       AND EXISTS (SELECT 1 FROM acq_appels a WHERE a.id_contact = c.id_contact AND a.horodatage > COALESCE(c.modelo_reporte_le, ''))`),
-    ...(m.admin ? { a_reporter: M.aReporter().length, a_valider: M.archivagesEnAttente().length,
+    // Pour l'administrateur : `a_reporter` compte les contacts qui ont une ligne
+    // dans le prochain fichier (avant le 08/12/2026 : tous ceux qui avaient du
+    // nouveau, alors même qu'une ligne retenue ou arrêtée ne sort pas), et
+    // `a_decider` les lignes arrêtées qui attendent sa décision.
+    ...(m.admin ? { ...(() => { const sv = M.apercu();
+        return { a_reporter: new Set(sv.lignes.map(l => l.id_contact)).size, a_decider: sv.arretees.length }; })(),
+      a_valider: M.archivagesEnAttente().length,
       a_transmettre: aTransmettre().filter(x => !x.transmis_le && x.pret).length,
       oppositions_ailleurs: oppositionsAilleurs().length } : {}),
   });
@@ -642,16 +649,28 @@ router.post('/admin/valider', admin, (req, res) => {
 // Les nouveaux projets saisis à l'appel, qui attendent leur création dans Modelo.
 router.get('/admin/creations', admin, (req, res) => res.json({ envoi_ouvert: M.ENVOI_CREATIONS, creations: M.creationsEnAttente() }));
 
+// Depuis le 08/12/2026, un archivage à valider ne bloque plus tout le report
+// (c'était une réponse 409) : les lignes des contacts concernés sont retenues
+// et comptées dans `retenues`, le reste sort. Chaque ligne porte son `id_ligne`
+// dès qu'elle est sortie dans un fichier ; l'aperçu (sans format=csv) n'écrit
+// rien, une ligne jamais sortie y a un `id_ligne` vide.
 router.get('/admin/report', admin, (req, res) => {
-  const attente = M.archivagesEnAttente().length;
-  if (attente) return res.status(409).json({ error: `${attente} archivage${attente > 1 ? 's' : ''} à valider avant le report.`, attente });
-  const jusquA = db.prepare("SELECT datetime('now') d").get().d;
-  const lignes = M.lignesReport(jusquA);
-  const contacts = new Set(lignes.map(l => l.id_contact)).size;
-  if (req.query.format === 'csv') {
+  const csv = req.query.format === 'csv';
+  let suivi, contacts, jusquA;
+  if (csv) db.transaction(() => {
+    // Le fichier est toujours fabriqué à l'instant, jamais depuis l'aperçu gardé en mémoire.
+    jusquA = db.prepare("SELECT datetime('now') d").get().d;
+    suivi = M.lignesSuivies(jusquA, { enregistrer: true });
+    contacts = new Set(suivi.lignes.map(l => l.id_contact)).size;
     // Chaque fichier téléchargé laisse une trace : deux fichiers du même jour
     // envoyés à Exploration Modelo, ce sont des notes en double dans Modelo.
-    db.prepare('INSERT INTO acq_telechargements (par, jusqu_a, contacts, lignes) VALUES (?, ?, ?, ?)').run(req.moi.nom_complet, jusquA, contacts, lignes.length);
+    db.prepare('INSERT INTO acq_telechargements (par, jusqu_a, contacts, lignes) VALUES (?, ?, ?, ?)').run(req.moi.nom_complet, jusquA, contacts, suivi.lignes.length);
+    // Aucun appel ne doit pouvoir s'écrire dans la seconde du fichier après lui.
+    L.attendreApres(jusquA);
+  })();
+  else { suivi = M.apercu(); jusquA = suivi.jusqu_a; contacts = new Set(suivi.lignes.map(l => l.id_contact)).size; }
+  const lignes = suivi.lignes;
+  if (csv) {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="Report_Modelo_Acquereurs_${jusquA.slice(0, 16).replace(' ', '_').replace(':', 'h')}.csv"`);
     return res.send(M.enCsv(lignes));
@@ -660,7 +679,12 @@ router.get('/admin/report', admin, (req, res) => {
     // Ce que ce report change dans Modelo, à relire avant de télécharger.
     reattributions: lignes.filter(l => l.nego_contact_cible).map(l => ({ id_contact: l.id_contact, nom: l.nom, prenom: l.prenom, vers: l.nego_contact_cible })),
     archivages: lignes.filter(l => l.archiver_fiche).length,
-    creations: lignes.filter(l => l.creer_fiche).length });
+    creations: lignes.filter(l => l.creer_fiche).length,
+    // Retenues : en attente de la validation d'un archivage. Arrêtées : deux
+    // échecs, en attente d'une décision. Ni les unes ni les autres ne sortent.
+    retenues: suivi.retenues, arretees: suivi.arretees.length, a_valider: M.archivagesEnAttente().length,
+    // Les créations arrêtées ne retiennent pas les notes d'appel : l'écran le dit.
+    creations_arretees: suivi.arretees.filter(l => l.nature === 'CREATION').length });
 });
 
 // Où en est le report : le dernier fichier téléchargé, s'il attend son retour,
@@ -675,9 +699,40 @@ router.get('/admin/report/etat', admin, (req, res) => {
       AND r.importe_le >= COALESCE(c.modelo_reporte_le, '')
       AND NOT EXISTS (SELECT 1 FROM acq_modelo_reports y WHERE y.id_contact = r.id_contact AND y.statut = 'REPORTE' AND y.id > r.id)
     ORDER BY c.nom, c.prenom`).all();
+  // Le suivi ligne par ligne (08/12/2026) : ce qui sortirait maintenant, ce qui
+  // est retenu par un archivage à valider, ce qui est en échec et repartira, et
+  // ce qui s'est arrêté au deuxième échec et attend une décision.
+  const suivi = M.apercu();
+  // La liste des échecs par contact reste celle d'avant (contact et motif du
+  // dernier échec, tant qu'aucun retour « reporté » ne l'a suivi), quel que
+  // soit le format du retour. Deux cas en sortent, parce que l'écran dit de ces
+  // personnes qu'elles « restent à reporter » : celles dont une ligne est
+  // arrêtée (elles sont dans « en attente de votre décision »), et celles dont
+  // l'échec a été tranché depuis (ligne classée sans report, numéro saisi).
+  // (Un contact qui a une ligne arrêtée ET une autre ligne en échec simple y reste.)
+  const aDecider = new Set(suivi.arretees.map(l => l.id_contact)), repartent = new Set(suivi.enEchec.map(l => l.id_contact));
+  const tranche = db.prepare(`SELECT 1 FROM modelo_lignes WHERE mission = 'ACQ' AND id_ref = ? AND decision IN ('CLASSEE', 'NUMERO_SAISI') AND decision_le >= ?`);
+  const echecsAffiches = echecs.filter(e => repartent.has(e.id_contact) || (!aDecider.has(e.id_contact) && !tranche.get(e.id_contact, e.importe_le)));
+  // Le compte rendu du dernier retour chargé, d'où qu'il l'ait été.
+  const dernier = db.prepare('SELECT le, par, compte_rendu FROM acq_reports ORDER BY id DESC LIMIT 1').get();
+  // Les recherches créées dont les zones ne sont pas enregistrées (30 derniers jours).
+  const sansZones = db.prepare(`SELECT l.id_ligne, l.id_ref AS id_contact, c.nom, c.prenom, f.id_modelo_cree AS numero, l.motif, l.retour_le FROM modelo_lignes l
+    JOIN acq_contacts c ON c.id_contact = l.id_ref LEFT JOIN acq_fiches f ON f.id_fiche = l.id_fiche AND f.id_contact = l.id_ref
+    WHERE l.mission = 'ACQ' AND l.nature = 'CREATION' AND l.statut = 'REPORTE' AND l.motif IS NOT NULL AND l.retour_le >= datetime('now', '-30 days') ORDER BY l.retour_le DESC`).all();
+  const nomDe = db.prepare('SELECT nom, prenom FROM acq_contacts WHERE id_contact = ?');
   // Un fichier téléchargé n'attend son retour que s'il reste quelque chose à reporter :
-  // une fois les contacts d'essai effacés, plus rien n'est en attente.
-  res.json({ telechargement: tel, retour, en_attente_de_retour: !!tel && (!retour || retour.le < tel.le) && M.aReporter().length > 0, echecs });
+  // une fois les contacts d'essai effacés, plus rien n'est en attente. (Une ligne
+  // retenue ou arrêtée ne sort dans aucun fichier : elle n'attend pas de retour.)
+  res.json({ telechargement: tel, retour, en_attente_de_retour: !!tel && (!retour || retour.le < tel.le) && suivi.lignes.length > 0, echecs: echecsAffiches,
+    lignes: { a_reporter: suivi.lignes.length,
+      en_attente_de_validation: suivi.retenues,
+      en_echec: suivi.enEchec,
+      en_attente_de_decision: suivi.arretees,
+      creations_sans_zones: sansZones,
+      // Les lignes classées sans report par l'administrateur, avec leur motif.
+      classees: L.classees('ACQ').map(x => ({ id_ligne: x.id_ligne, id_contact: x.id_ref, ...(nomDe.get(x.id_ref) || {}), nature: x.nature, id_fiche: x.id_fiche,
+        le: x.decision_le, par: x.decision_par, motif: x.decision_motif })) },
+    compte_rendu: dernier && dernier.compte_rendu ? { le: dernier.le, par: dernier.par, ...(json(dernier.compte_rendu) || {}) } : null });
 });
 
 // Le fichier de retour d'Exploration Modelo, comme pour l'opération anciens
@@ -692,6 +747,230 @@ function controleZones(cellule) {
   const n = z.map(x => (x.points || []).length);
   return { cle: [z.length, ...n].join(' '), texte: `${z.length} (${n.join(' / ')})` };
 }
+// Ranger sur notre projet le numéro Modelo de la recherche créée : le seul
+// chemin, que le numéro vienne d'un retour (ancien format ou ligne par ligne)
+// ou soit saisi par l'administrateur. Rend PRIS (le numéro est déjà celui
+// d'une autre recherche, rien n'est écrit), RANGE, ou RIEN (le projet avait
+// déjà son numéro, ou n'est pas un projet à créer de ce contact).
+function rangerNumero(idContact, ref, num) {
+  const pris = db.prepare('SELECT id_fiche FROM acq_fiches WHERE id_fiche = ? OR id_modelo_cree = ?').get(num, num);
+  if (pris && pris.id_fiche !== ref) return 'PRIS';
+  const r = db.prepare(`UPDATE acq_fiches SET id_modelo_cree = ?, creation_reportee_le = datetime('now')
+    WHERE id_fiche = ? AND id_contact = ? AND creee_appli = 1 AND id_modelo_cree IS NULL`).run(num, ref, idContact);
+  return r.changes ? 'RANGE' : 'RIEN';
+}
+
+// Les contrôles d'une ligne de retour, les mêmes dans les deux formats.
+function controleLigne(l) {
+  let statut = /^report/i.test(String(l.statut || '').trim()) ? 'REPORTE' : 'ECHEC';
+  let motif_echec = l.motif_echec;
+  const ref = String(l.ref_creation || '').trim(), num = String(l.id_fiche || '').trim();
+  // Contrôle des zones tracées : Exploration Modelo relit la fiche et écrit
+  // « 2 (19 / 20) » dans zones_enregistrees (zones, puis points par zone).
+  // Un écart avec ce que la ligne demandait, et la ligne reste à reporter.
+  const attendu = controleZones(l.zones_apres);
+  let zones = null;
+  if (statut === 'REPORTE' && attendu) {
+    const recu = (String(l.zones_enregistrees || '').match(/\d+/g) || []).join(' ');
+    if (recu !== attendu.cle) zones = `zones : ${attendu.texte} attendu, ${String(l.zones_enregistrees || '').trim() || 'rien'} reçu`;
+  }
+  // Création d'une recherche : « reporté » sans le numéro créé ne suffit pas.
+  // Sans lui, la recherche reviendrait en double au prochain export Modelo.
+  if (ref && statut === 'REPORTE' && !/^\d+$/.test(num)) return { statut: 'ECHEC', motif_echec: 'création reportée sans le numéro de la recherche dans id_fiche' };
+  // Création revenue avec son numéro, mais dont les zones ne sont pas (ou mal)
+  // enregistrées (08/12/2026) : la recherche existe dans Modelo, son numéro
+  // doit être rangé quoi qu'il arrive — sinon elle serait recréée au fichier
+  // suivant. L'écart des zones est un échec à part : `creee_sans_zones`.
+  if (ref && zones) return { statut: 'ECHEC', motif_echec: `recherche créée sous le n° ${num}, mais les zones ne sont pas enregistrées (${zones})`, creee_sans_zones: true };
+  if (zones) { statut = 'ECHEC'; motif_echec = zones; }
+  return { statut, motif_echec };
+}
+const dateRetour = L.dateRetour;
+
+// Le retour quand le fichier porte des `id_ligne` (08/12/2026) : chaque ligne
+// est marquée pour elle-même.
+// - reportée : elle ne repartira plus jamais ;
+// - en échec : elle repart seule au report suivant ; au deuxième échec elle
+//   s'arrête et attend une décision de l'administrateur ;
+// - la date de report du contact avance quand toutes les lignes d'un même
+//   fichier (une émission) sont traitées — c'est-à-dire exactement quand,
+//   avant, « toutes ses lignes » étaient reportées. Une création de recherche
+//   est suivie à part : son échec ne retient pas les autres lignes du contact,
+//   et son numéro est rangé sur le projet dès qu'il revient, comme avant,
+//   quelle que soit la date du retour.
+// Les contrôles sont ceux de l'ancien format, appliqués à la ligne : statut,
+// zones, numéro de la recherche créée. La date « jusqu_a » n'est plus un motif
+// de refus : l'appli a gardé celle de chaque fichier sorti. Une ligne revenue
+// « reportée » l'est donc même si sa date est vide, illisible ou dans le futur
+// (avant, on ne devinait pas et tout le contact repartait) ; on prend alors une
+// date lisible du même retour, sinon celle gardée à la sortie de la ligne.
+// Une ligne sans `id_ligne` n'est jamais ignorée en silence : création, elle
+// est traitée par sa `ref_creation` comme avant ; sinon elle est rattachée à sa
+// ligne suivie quand il n'y a pas de doute, et à défaut comptée dans `sans_id`.
+function retourParLigne(req, res, lignes, colonnes, empreinte) {
+  const txt = (v) => String(v || '').trim();
+  const existe = db.prepare('SELECT modelo_reporte_le d FROM acq_contacts WHERE id_contact = ?');
+  const inserer = db.prepare('INSERT INTO acq_modelo_reports (id_contact, id_fiche, le, statut, motif, par) VALUES (?, ?, ?, ?, ?, ?)');
+  const maintenant = db.prepare("SELECT datetime('now') d").get().d;
+  const metierComplet = M.COLONNES_METIER.every(k => colonnes.includes(k));
+  const inconnus = new Set(), incomplets = [];
+  const lignesInconnues = [], sansId = [], arretees = [], motifs = [], creations = [], creationsRefusees = [], creationsSansZones = [], histo = [];
+  let reportes = 0, echecs = 0, dejaTraitees = 0, rattachees = 0, datesReprises = 0, lignesReportees = 0, lignesEnEchec = 0;
+  const touches = new Map();
+  let reponse = null;
+  db.transaction(() => {
+    for (const l of lignes) {
+      const id = txt(l.id_contact);
+      if (!id) continue;
+      const contact = existe.get(id);
+      if (!contact) { inconnus.add(id); continue; }
+      const idl = txt(l.id_ligne), refFichier = txt(l.ref_creation);
+      let ligne = idl ? L.parId(idl) : null;
+      // Un identifiant qui n'est pas celui de ce contact ne vaut rien.
+      if (ligne && (ligne.mission !== 'ACQ' || ligne.id_ref !== id)) ligne = null;
+      let parRef = false;
+      if (!ligne && refFichier) { ligne = L.creation('ACQ', id, refFichier); parRef = true; }
+      else if (!ligne && idl) { lignesInconnues.push(idl); continue; }
+      else if (!ligne) {
+        ligne = L.rattacher('ACQ', id, contact.d, { id_fiche: txt(l.id_fiche), empreinte: metierComplet ? L.empreinte(l, M.COLONNES_METIER) : null, lue: dateRetour(l.jusqu_a) });
+        if (!ligne) { sansId.push({ id_contact: id, id_fiche: txt(l.id_fiche) }); continue; }
+        rattachees++;
+      }
+      const creation = parRef || ligne.nature === 'CREATION';
+      const ref = creation ? (ligne ? ligne.id_fiche : refFichier) : '';
+      // Ce que la ligne demandait est gardé ici : si le retour a perdu
+      // `zones_apres` ou `ref_creation`, le contrôle se fait quand même.
+      const demande = (ligne && json(ligne.contenu)) || {};
+      const controle = controleLigne({ ...l, zones_apres: txt(l.zones_apres) || demande.zones_apres, ref_creation: ref });
+      let { statut, motif_echec } = controle;
+      const num = txt(l.id_fiche);
+      // Recherche créée, zones pas enregistrées : le numéro est rangé et la
+      // ligne de création est reportée (on ne redemande jamais une création
+      // faite). L'écart des zones est gardé sur la ligne et dit à l'administrateur.
+      let sansZones = null;
+      if (creation && controle.creee_sans_zones) { statut = 'REPORTE'; sansZones = motif_echec; motif_echec = null; }
+      // La recherche créée : le numéro rendu par Modelo est rangé sur notre
+      // projet, là où il arrivait déjà (id_modelo_cree), sans condition de
+      // date. Un numéro déjà pris par une autre recherche est un échec de la ligne.
+      if (creation && statut === 'REPORTE') {
+        const rangement = rangerNumero(id, ref, num);
+        if (rangement === 'PRIS') {
+          creationsRefusees.push({ id_contact: id, ref, numero: num });
+          statut = 'ECHEC'; motif_echec = `création : le numéro ${num} est déjà celui d’une autre recherche`;
+          sansZones = null;
+        } else if (rangement === 'RANGE') creations.push({ id_contact: id, ref, numero: num });
+      }
+      let lue = dateRetour(l.jusqu_a);
+      if (statut === 'REPORTE' && !creation && (!lue || lue > maintenant)) { lue = null; datesReprises++; }
+      let apres = null;
+      if (ligne) {
+        const n = L.noterRetour(ligne, statut, motif_echec);
+        if (n.effet === 'DEJA_TRAITEE') { dejaTraitees++; continue; }
+        if (n.effet === 'ARRETEE') arretees.push({ id_ligne: ligne.id_ligne, id_contact: id, motif: n.ligne.motif });
+        apres = n.ligne;
+        if (sansZones) db.prepare('UPDATE modelo_lignes SET motif = ? WHERE id = ?').run(sansZones, ligne.id);
+      }
+      if (sansZones) creationsSansZones.push({ id_contact: id, ref, numero: num, motif: sansZones });
+      histo.push({ id, id_fiche: num || null, le: txt(l.horodatage) || maintenant, statut, motif: txt(motif_echec) || null });
+      if (statut === 'REPORTE') lignesReportees++; else lignesEnEchec++;
+      if (!touches.has(id)) touches.set(id, { ordinaires: [], echec: null });
+      const t = touches.get(id);
+      if (statut === 'ECHEC' && !t.echec) t.echec = { motif: txt(motif_echec) || null, id_ligne: ligne ? ligne.id_ligne : null };
+      if (apres && !creation) t.ordinaires.push({ ligne: apres, lue });
+    }
+    // L'historique, comme avant ; pour un même contact, les échecs en dernier :
+    // l'état du report montre l'échec tant qu'aucun retour « reporté » ne l'a suivi.
+    for (const h of [...histo.filter(x => x.statut === 'REPORTE'), ...histo.filter(x => x.statut !== 'REPORTE')])
+      inserer.run(h.id, h.id_fiche, h.le, h.statut, h.motif, req.moi.nom_complet);
+    for (const [id, t] of touches) {
+      // Chaque ligne revenue désigne un fichier sorti (une émission). La date
+      // du contact avance jusqu'au plus récent des fichiers entièrement traités,
+      // même s'il a été fabriqué avant un report déjà pris en compte (deux
+      // fichiers sortis à la suite et tous deux saisis). Elle ne recule jamais.
+      const lues = [...new Set(t.ordinaires.map(x => x.lue).filter(Boolean))];
+      const parDepuis = new Map();
+      for (const { ligne, lue } of t.ordinaires) {
+        const j = L.emissionDe(ligne, lue || lues.find(d => L.sortiesDe(ligne).includes(d)));
+        if (!parDepuis.has(ligne.depuis)) parDepuis.set(ligne.depuis, []);
+        parDepuis.get(ligne.depuis).push(j);
+      }
+      let clos = null;
+      for (const [depuis, dates] of parDepuis) { const j = L.emissionClose('ACQ', id, depuis, dates); if (j && (clos == null || j > clos)) clos = j; }
+      if (clos) db.prepare(`UPDATE acq_contacts SET modelo_reporte_le = CASE WHEN COALESCE(modelo_reporte_le, '') > ? THEN modelo_reporte_le ELSE ? END
+        WHERE id_contact = ?`).run(clos, clos, id);
+      if (t.echec) { echecs++; motifs.push({ id_contact: id, motif: t.echec.motif, id_ligne: t.echec.id_ligne }); }
+      // Une création seule, revenue avec son numéro : le contact est compté,
+      // sa date de report ne bouge pas (aucun appel n'était dans le fichier).
+      else if (clos || !t.ordinaires.length) reportes++;
+      // Des lignes du même fichier ne sont pas revenues : elles ressortiront.
+      else incomplets.push(id);
+    }
+    // `sans_date` et `date_future` restent dans la réponse (l'écran les lit) mais
+    // sont toujours vides ici : une date manquante ne retient plus rien.
+    reponse = { ok: true, reportes, echecs, inconnus: [...inconnus], motifs, sans_date: [], date_future: [], creations, creations_refusees: creationsRefusees,
+      par_ligne: true, incomplets, creations_sans_zones: creationsSansZones,
+      lignes: { reportees: lignesReportees, en_echec: lignesEnEchec, arretees, inconnues: lignesInconnues, sans_id: sansId.length, sans_id_detail: sansId,
+        rattachees, deja_traitees: dejaTraitees, dates_reprises: datesReprises } };
+    db.prepare('INSERT INTO acq_reports (par, jusqu_a, contacts, fiches, empreinte, compte_rendu) VALUES (?, ?, ?, ?, ?, ?)').run(req.moi.nom_complet, maintenant, reportes, lignes.length, empreinte, JSON.stringify(reponse));
+  })();
+  journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'MODELO_RETOUR', { details: { module: 'acquereurs', par_ligne: true, reportes, echecs, inconnus: inconnus.size,
+    lignes_reportees: lignesReportees, lignes_en_echec: lignesEnEchec, lignes_arretees: arretees.length, sans_id: sansId.length, lignes_inconnues: lignesInconnues.length } });
+  res.json(reponse);
+}
+
+// La décision de l'administrateur sur une ligne arrêtée (deux échecs).
+// - « Renvoyer » : elle repart au prochain report, compteur à zéro.
+// - « Classer sans reporter » (pas pour une création) : elle ne partira pas
+//   dans Modelo et ne retient plus le contact ; si c'était la dernière ligne à
+//   traiter de son fichier, la date de report du contact avance et ses appels
+//   suivants repartent. Comme cette date est celle que l'appelante lit sur la
+//   fiche (« Mise à jour Modelo faite le… »), un motif est exigé et gardé.
+// - « Saisir le numéro Modelo » (création seulement) : l'administrateur a créé
+//   la recherche lui-même ; le numéro est contrôlé et rangé par le même chemin
+//   qu'au retour, et la ligne est reportée. On ne classe pas une création : le
+//   projet resterait « à créer » pour toujours.
+const MOTIFS_CLASSEMENT = ['Saisie à la main dans Modelo', 'N’a pas à figurer dans Modelo'];
+const deciderLigne = (choix) => (req, res) => {
+  const ligne = L.parId(req.params.id_ligne);
+  if (!ligne || ligne.mission !== 'ACQ') return res.status(404).json({ error: 'Ligne de report introuvable' });
+  if (!L.arretee(ligne)) return res.status(409).json({ error: 'Cette ligne n’attend pas de décision.' });
+  const creation = ligne.nature === 'CREATION';
+  let motif = String(req.body?.motif || '').trim().slice(0, 500) || null;
+  const num = String(req.body?.numero || '').trim();
+  if (choix === 'CLASSER') {
+    if (creation) return res.status(400).json({ error: 'Une création de recherche ne se classe pas : renvoyez-la, ou saisissez le numéro de la recherche créée dans Modelo.' });
+    if (!motif) return res.status(400).json({ error: 'Indiquez pourquoi cette ligne est classée sans être reportée.' });
+  }
+  if (choix === 'NUMERO') {
+    if (!creation) return res.status(400).json({ error: 'Seule une création de recherche attend un numéro Modelo.' });
+    if (!/^\d+$/.test(num)) return res.status(400).json({ error: 'Le numéro Modelo de la recherche s’écrit en chiffres seulement.' });
+  }
+  let aJour = null, refus = null;
+  db.transaction(() => {
+    if (choix === 'NUMERO') {
+      const rangement = rangerNumero(ligne.id_ref, ligne.id_fiche, num);
+      if (rangement === 'PRIS') { refus = `Le numéro ${num} est déjà celui d’une autre recherche. Rien n’a été modifié.`; return; }
+      if (rangement === 'RIEN' && db.prepare('SELECT id_modelo_cree x FROM acq_fiches WHERE id_fiche = ? AND id_contact = ?').get(ligne.id_fiche, ligne.id_ref)?.x !== num)
+        { refus = 'Ce projet n’attend plus de numéro. Rien n’a été modifié.'; return; }
+      motif = motif || `numéro ${num} saisi par l’administrateur`;
+    }
+    L.decider(ligne, choix, req.moi.nom_complet, motif);
+    if (choix === 'CLASSER') {
+      aJour = L.emissionClose('ACQ', ligne.id_ref, ligne.depuis, L.sortiesDe(ligne));
+      if (aJour) db.prepare(`UPDATE acq_contacts SET modelo_reporte_le = CASE WHEN COALESCE(modelo_reporte_le, '') > ? THEN modelo_reporte_le ELSE ? END
+        WHERE id_contact = ?`).run(aJour, aJour, ligne.id_ref);
+    }
+  })();
+  if (refus) return res.status(409).json({ error: refus });
+  journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, { RENVOYER: 'MODELO_LIGNE_RENVOYEE', CLASSER: 'MODELO_LIGNE_CLASSEE', NUMERO: 'MODELO_NUMERO_SAISI' }[choix],
+    { details: { module: 'acquereurs', id_ligne: ligne.id_ligne, id_contact: ligne.id_ref, nature: ligne.nature, id_fiche: ligne.id_fiche, motif, ...(choix === 'NUMERO' ? { numero: num } : {}) } });
+  res.json({ ok: true, id_ligne: ligne.id_ligne, statut: L.parId(ligne.id_ligne).statut, contact_a_jour: !!aJour, ...(choix === 'NUMERO' ? { numero: num } : {}) });
+};
+router.get('/admin/report/motifs-classement', admin, (req, res) => res.json({ motifs: MOTIFS_CLASSEMENT }));
+router.post('/admin/report/lignes/:id_ligne/renvoyer', admin, deciderLigne('RENVOYER'));
+router.post('/admin/report/lignes/:id_ligne/classer', admin, deciderLigne('CLASSER'));
+router.post('/admin/report/lignes/:id_ligne/numero', admin, deciderLigne('NUMERO'));
+
 router.post('/admin/report/retour', admin, (req, res) => {
   const csv = req.body?.csv;
   if (typeof csv !== 'string' || !csv.trim()) return res.status(400).json({ error: 'Aucun fichier de retour' });
@@ -704,6 +983,10 @@ router.post('/admin/report/retour', admin, (req, res) => {
   const empreinte = crypto.createHash('sha1').update(csv.replace(/\r\n/g, '\n').trim()).digest('hex');
   const dejaCharge = db.prepare('SELECT le, par FROM acq_reports WHERE empreinte = ?').get(empreinte);
   if (dejaCharge) return res.status(409).json({ error: `Ce fichier de retour a déjà été chargé le ${M.jour(dejaCharge.le)}${dejaCharge.par ? ` par ${dejaCharge.par}` : ''}. Rien n’a été modifié.` });
+  // Le fichier porte des `id_ligne` : marquage ligne par ligne. Sinon (fichier
+  // d'avant le 08/12/2026, ou colonne vide partout), l'ancien format ci-dessous,
+  // inchangé : le contact est marqué quand toutes ses lignes sont reportées.
+  if (colonnes.includes('id_ligne') && lignes.some(l => String(l.id_ligne || '').trim())) return retourParLigne(req, res, lignes, colonnes, empreinte);
   const existe = db.prepare('SELECT 1 FROM acq_contacts WHERE id_contact = ?');
   const inserer = db.prepare('INSERT INTO acq_modelo_reports (id_contact, id_fiche, le, statut, motif, par) VALUES (?, ?, ?, ?, ?, ?)');
   const parContact = new Map(); const inconnus = new Set();
@@ -711,32 +994,12 @@ router.post('/admin/report/retour', admin, (req, res) => {
     const id = String(l.id_contact || '').trim();
     if (!id) continue;
     if (!existe.get(id)) { inconnus.add(id); continue; }
-    let statut = /^report/i.test(String(l.statut || '').trim()) ? 'REPORTE' : 'ECHEC';
-    let motif_echec = l.motif_echec;
-    // Contrôle des zones tracées : Exploration Modelo relit la fiche et écrit
-    // « 2 (19 / 20) » dans zones_enregistrees (zones, puis points par zone).
-    // Un écart avec ce que la ligne demandait, et la ligne reste à reporter.
-    const attendu = controleZones(l.zones_apres);
-    if (statut === 'REPORTE' && attendu) {
-      const recu = (String(l.zones_enregistrees || '').match(/\d+/g) || []).join(' ');
-      if (recu !== attendu.cle) { statut = 'ECHEC'; motif_echec = `zones : ${attendu.texte} attendu, ${String(l.zones_enregistrees || '').trim() || 'rien'} reçu`; }
-    }
-    // Création d'une recherche : « reporté » sans le numéro créé ne suffit pas.
-    // Sans lui, la recherche reviendrait en double au prochain export Modelo.
-    const ref = String(l.ref_creation || '').trim();
-    if (ref && statut === 'REPORTE' && !/^\d+$/.test(String(l.id_fiche || '').trim())) { statut = 'ECHEC'; motif_echec = 'création reportée sans le numéro de la recherche dans id_fiche'; }
+    const { statut, motif_echec, creee_sans_zones } = controleLigne(l);
     if (!parContact.has(id)) parContact.set(id, []);
-    parContact.get(id).push({ ...l, statut, motif_echec });
+    parContact.get(id).push({ ...l, statut, motif_echec, creee_sans_zones });
   }
   const maintenant = db.prepare("SELECT datetime('now') d").get().d;
-  let reportes = 0, echecs = 0; const motifs = [], sansDate = [], dateFuture = [], creations = [], creationsRefusees = [];
-  // « 2026-11-18 10:00:00 », « 2026-11-18T10:00 » ou « 18/11/2026 10:00 » (tableur).
-  const dateRetour = (v) => {
-    const t = String(v || '').trim(); let m;
-    if ((m = t.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?$/))) return `${m[1]} ${m[2]}${m[3] || ':00'}`;
-    if ((m = t.match(/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2})(:\d{2})?$/))) return `${m[3]}-${m[2]}-${m[1]} ${m[4]}${m[5] || ':00'}`;
-    return null;
-  };
+  let reportes = 0, echecs = 0, reponse = null; const motifs = [], sansDate = [], dateFuture = [], creations = [], creationsRefusees = [];
   db.transaction(() => {
     for (const [id, ls] of parContact) {
       for (const l of ls) inserer.run(id, String(l.id_fiche || '').trim() || null, String(l.horodatage || '').trim() || maintenant,
@@ -746,12 +1009,14 @@ router.post('/admin/report/retour', admin, (req, res) => {
       // partent sous ce numéro. Indépendant des autres lignes du contact.
       for (const l of ls) {
         const ref = String(l.ref_creation || '').trim(), num = String(l.id_fiche || '').trim();
-        if (!ref || l.statut !== 'REPORTE') continue;
-        const pris = db.prepare('SELECT id_fiche FROM acq_fiches WHERE id_fiche = ? OR id_modelo_cree = ?').get(num, num);
-        if (pris && pris.id_fiche !== ref) { creationsRefusees.push({ id_contact: id, ref, numero: num }); continue; }
-        const r = db.prepare(`UPDATE acq_fiches SET id_modelo_cree = ?, creation_reportee_le = datetime('now')
-          WHERE id_fiche = ? AND id_contact = ? AND creee_appli = 1 AND id_modelo_cree IS NULL`).run(num, ref, id);
-        if (r.changes) creations.push({ id_contact: id, ref, numero: num });
+        // (Depuis le 08/12/2026 : aussi quand la recherche est créée mais ses zones
+        // pas enregistrées. La ligne reste en échec, le contact repart, mais la
+        // recherche part alors sous son numéro, plus comme une création.)
+        if (!ref || !(l.statut === 'REPORTE' || l.creee_sans_zones)) continue;
+        const rangement = rangerNumero(id, ref, num);
+        if (rangement === 'PRIS') { creationsRefusees.push({ id_contact: id, ref, numero: num }); continue; }
+        // (La ligne de création suivie par identifiant, s'il y en a une, est soldée aussi.)
+        if (rangement === 'RANGE') { creations.push({ id_contact: id, ref, numero: num }); L.solderCreation('ACQ', id, ref); }
       }
       if (ls.every(l => l.statut === 'REPORTE')) {
         // La date « jusqu_a » dit jusqu'où le fichier allait. Sans elle (colonne
@@ -763,17 +1028,21 @@ router.post('/admin/report/retour', admin, (req, res) => {
         // Une date dans le futur rendrait invisibles tous les appels à venir.
         if (j > maintenant) { dateFuture.push(id); continue; }
         // La date de report ne recule jamais.
+        const avant = db.prepare('SELECT modelo_reporte_le d FROM acq_contacts WHERE id_contact = ?').get(id).d || '';
         db.prepare(`UPDATE acq_contacts SET modelo_reporte_le = CASE WHEN COALESCE(modelo_reporte_le, '') > ? THEN modelo_reporte_le ELSE ? END
           WHERE id_contact = ?`).run(j, j, id);
+        // Si la date a avancé, les lignes suivies de ce lot sont reportées elles
+        // aussi (table modelo_lignes seulement ; rien d'autre ne change ici).
+        if (j > avant) L.solder('ACQ', id, avant);
         reportes++;
       } else { echecs++; const e = ls.find(l => l.statut === 'ECHEC'); motifs.push({ id_contact: id, motif: String(e.motif_echec || '').trim() || null }); }
     }
-    db.prepare('INSERT INTO acq_reports (par, jusqu_a, contacts, fiches, empreinte) VALUES (?, ?, ?, ?, ?)').run(req.moi.nom_complet, maintenant, reportes, lignes.length, empreinte);
+    // Les recherches créées dans Modelo, avec leur numéro ; et celles dont le numéro rendu est déjà pris ici.
+    reponse = { ok: true, reportes, echecs, inconnus: [...inconnus], motifs, sans_date: sansDate, date_future: dateFuture, creations, creations_refusees: creationsRefusees };
+    db.prepare('INSERT INTO acq_reports (par, jusqu_a, contacts, fiches, empreinte, compte_rendu) VALUES (?, ?, ?, ?, ?, ?)').run(req.moi.nom_complet, maintenant, reportes, lignes.length, empreinte, JSON.stringify(reponse));
   })();
   journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'MODELO_RETOUR', { details: { module: 'acquereurs', reportes, echecs, inconnus: inconnus.size } });
-  res.json({ ok: true, reportes, echecs, inconnus: [...inconnus], motifs, sans_date: sansDate, date_future: dateFuture,
-    // Les recherches créées dans Modelo, avec leur numéro ; et celles dont le numéro rendu est déjà pris ici.
-    creations, creations_refusees: creationsRefusees });
+  res.json(reponse);
 });
 
 // Ce qui part chez Marine et les estimations à caler (aucune fiche créée chez
@@ -883,6 +1152,9 @@ const effacerEssais = (req, res) => {
     for (const table of ['acq_appels', 'acq_modelo_reports', 'acq_transmissions', 'acq_oppositions_vues', 'acq_fiches']) {
       db.prepare(`DELETE FROM ${table} WHERE id_contact IN (${ou})`).run(...ids);
     }
+    // Leurs lignes de report suivies aussi : un contact d'essai recréé sous le
+    // même numéro ne doit pas hériter d'un ancien lot.
+    db.prepare(`DELETE FROM modelo_lignes WHERE mission = 'ACQ' AND id_ref IN (${ou})`).run(...ids);
     // Garde-fou final : la condition sur le nom est répétée dans l'effacement lui-même.
     db.prepare(`DELETE FROM acq_contacts WHERE id_contact IN (${ou}) AND ${ESSAI}`).run(...ids);
   })();
@@ -924,6 +1196,10 @@ router.post('/admin/vider', admin, async (req, res) => {
         db.prepare(`DELETE FROM ${table}`).run();
         compte[table] = lignes.length;
       }
+      // Les lignes de report suivies de la mission partent dans la corbeille
+      // avec le reste (la table sert aussi à l'opération : seulement les nôtres).
+      for (const l of db.prepare("SELECT * FROM modelo_lignes WHERE mission = 'ACQ'").all()) ranger.run(lot, req.moi.nom_complet, 'modelo_lignes', JSON.stringify(l));
+      db.prepare("DELETE FROM modelo_lignes WHERE mission = 'ACQ'").run();
     })();
   } catch (e) {
     console.error('[acquereurs] vidage —', e);
@@ -942,7 +1218,7 @@ router.post('/admin/corbeille/restaurer', admin, (req, res) => {
   if (db.prepare('SELECT COUNT(*) n FROM acq_contacts').get().n) return res.status(409).json({ error: 'La mission contient déjà des contacts. Videz-la d’abord, ou gardez ce lot en corbeille.' });
   const compte = {};
   db.transaction(() => {
-    for (const table of [...TABLES_DONNEES].reverse().sort((a, b) => (a === 'acq_contacts' ? -1 : b === 'acq_contacts' ? 1 : a === 'acq_fiches' ? -1 : b === 'acq_fiches' ? 1 : 0))) {
+    for (const table of [...TABLES_DONNEES, 'modelo_lignes'].reverse().sort((a, b) => (a === 'acq_contacts' ? -1 : b === 'acq_contacts' ? 1 : a === 'acq_fiches' ? -1 : b === 'acq_fiches' ? 1 : 0))) {
       const connues = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
       for (const l of lignes.filter(x => x.table_nom === table)) {
         const o = JSON.parse(l.ligne);

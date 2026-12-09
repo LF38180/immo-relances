@@ -72,7 +72,8 @@ const clore = (idc, corps) => req('l@t.fr', 'POST', `/acquereurs/contacts/${idc}
   t('le conseiller de la recherche est toujours rempli', () => eq(cr().nego_fiche_cible, 'Lila Essai'));
   t('alerte mail d’office sur un projet actif', () => eq(cr().alerte_mail, 'oui'));
   t('ni note ni coordonnées en double sur cette ligne', () => { eq(cr().commentaire, ''); eq(cr().nego_contact_cible, ''); eq(cr().tel_portable_apres, ''); eq(cr().archiver_fiche, ''); });
-  t('le fichier a les deux colonnes, à la fin', () => { const tete = M.enCsv(lignes).split('\r\n')[0]; eq(tete.endsWith(';creer_fiche;ref_creation'), true, tete.slice(-60)); });
+  // Depuis le 08/12/2026, `id_ligne` vient après elles, tout à la fin.
+  t('le fichier a les deux colonnes, à la fin, suivies de id_ligne', () => { const tete = M.enCsv(lignes).split('\r\n')[0]; eq(tete.endsWith(';creer_fiche;ref_creation;id_ligne'), true, tete.slice(-60)); });
   t('il attend sa création', () => { const c = M.creationsEnAttente(); eq(c.length, 1); eq(c[0].id_fiche, 'N-51-1'); eq(c[0].nom, 'NOM51'); });
   r = await req('adm@t.fr', 'GET', '/acquereurs/admin/creations');
   t('l’admin le voit dans le report', () => { eq(r.statut, 200); eq(r.corps.envoi_ouvert, true); eq(r.corps.creations.length, 1); });

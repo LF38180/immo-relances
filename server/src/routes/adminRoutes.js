@@ -199,7 +199,10 @@ router.get('/missions', requireRole('admin'), (req, res) => {
     // Ce qui attend l'administration sur cette mission.
     alertes: [
       [M.archivagesEnAttente().length, 'archivage', 'à valider', 'report'],
-      [M.aReporter().length, 'contact', 'à reporter dans Modelo', 'report'],
+      // Les contacts qui ont une ligne dans le prochain fichier (une ligne
+      // retenue ou arrêtée n'en fait pas partie), et à part les lignes arrêtées.
+      [new Set(M.apercu().lignes.map(l => l.id_contact)).size, 'contact', 'à reporter dans Modelo', 'report'],
+      [M.apercu().arretees.length, 'ligne', 'de report en attente de votre décision', 'report'],
     ].filter(a => a[0] > 0).map(([nb, mot, suite, onglet]) => ({ l: `${nb} ${mot}${nb > 1 ? 's' : ''} ${suite}`, onglet })) });
 
   missions.push({ id: 'courtage', titre: 'Mission Courtage',
@@ -218,7 +221,8 @@ router.get('/missions', requireRole('admin'), (req, res) => {
       chiffres: [
         { n: n(`SELECT COUNT(*) n FROM op_appels WHERE date(horodatage, 'localtime') = ${jour}`), l: 'appels aujourd’hui' },
         { n: require('../utils/opBilan').bilanOperation().fiches.jamais_appelees, l: 'jamais appelés' },
-        { n: require('../utils/opModelo').fichesAReporter().fiches.length, l: 'à reporter dans Modelo' },
+        { n: require('../utils/opModelo').apercu().fiches.length, l: 'à reporter dans Modelo' },
+        ...(require('../utils/opModelo').apercu().arretees.length ? [{ n: require('../utils/opModelo').apercu().arretees.length, l: `report${require('../utils/opModelo').apercu().arretees.length > 1 ? 's' : ''} en attente de votre décision` }] : []),
       ] });
   }
   res.json({ missions });

@@ -144,7 +144,14 @@ const t = (n, fn) => { try { fn(); console.log('  OK  ' + n) } catch (e) { conso
   });
 
   r = await call('GET', '/acquereurs/admin/report', tAdmin);
-  t('report bloqué tant que la fusion n est pas validée', () => { assert.strictEqual(r.status, 409); assert.strictEqual(r.body.attente, 1); });
+  // Depuis le 08/12/2026 (un identifiant par ligne), un archivage à valider ne
+  // bloque plus tout le report : les lignes du contact concerné sont retenues,
+  // le reste sort. Avant : réponse 409 et `attente` = 1.
+  t('fusion pas encore validée : les lignes de ce contact sont retenues, le report n est plus bloqué', () => {
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.body.lignes.filter(x => x.id_contact === '11').length, 0);
+    assert.strictEqual(r.body.retenues.lignes, 2); assert.strictEqual(r.body.retenues.contacts[0].id_contact, '11');
+  });
   r = await call('GET', '/acquereurs/admin/a-valider', tAdmin);
   await call('POST', '/acquereurs/admin/valider', tAdmin, { fiches: r.body.fiches.map(f => ({ id_fiche: f.id_fiche, accepte: true })) });
   r = await call('GET', '/acquereurs/admin/report', tAdmin);

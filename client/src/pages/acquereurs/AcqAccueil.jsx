@@ -117,12 +117,13 @@ export default function AcqAccueil({ onCommencer, onAdmin, estAdmin }) {
           <Chiffre valeur={d.reportes_modelo} libelle="contacts reportés dans Modelo" icon="file-check" />
           <Chiffre valeur={d.en_attente_modelo} libelle="contacts en attente de report" icon="file-up" />
         </div>
-        {d.a_reporter != null && (d.a_reporter > 0 || d.a_valider > 0) && (
+        {d.a_reporter != null && (d.a_reporter > 0 || d.a_valider > 0 || d.a_decider > 0) && (
           <button onClick={onAdmin} className="mt-2 w-full text-left rounded-xl border border-amber-300 bg-amber-50 text-quai-navy px-4 py-3 text-sm flex items-center gap-3">
             <Icon name="alert-triangle" size="sm" className="text-amber-700 shrink-0" />
             <span className="flex-1">
               {d.a_valider > 0 && <span className="block"><b>{d.a_valider}</b> archivage{d.a_valider > 1 ? 's' : ''} à valider</span>}
               {d.a_reporter > 0 && <span className="block"><b>{d.a_reporter}</b> contact{d.a_reporter > 1 ? 's' : ''} à reporter dans Modelo</span>}
+              {d.a_decider > 0 && <span className="block"><b>{d.a_decider}</b> ligne{d.a_decider > 1 ? 's' : ''} de report en échec deux fois, en attente de votre décision</span>}
             </span>
             <Icon name="chevron-right" size="sm" className="text-quai-muted shrink-0" />
           </button>
