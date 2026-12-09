@@ -654,20 +654,27 @@ router.get('/admin/creations', admin, (req, res) => res.json({ envoi_ouvert: M.E
 // et comptées dans `retenues`, le reste sort. Chaque ligne porte son `id_ligne`
 // dès qu'elle est sortie dans un fichier ; l'aperçu (sans format=csv) n'écrit
 // rien, une ligne jamais sortie y a un `id_ligne` vide.
-router.get('/admin/report', admin, (req, res) => {
-  const csv = req.query.format === 'csv';
+// Le fichier sort vraiment : ses lignes sont enregistrées comme sorties. Sert au
+// téléchargement de l'administrateur et à la porte à clé (pontModeloRoutes.js).
+function sortirReport(par) {
   let suivi, contacts, jusquA;
-  if (csv) db.transaction(() => {
+  db.transaction(() => {
     // Le fichier est toujours fabriqué à l'instant, jamais depuis l'aperçu gardé en mémoire.
     jusquA = db.prepare("SELECT datetime('now') d").get().d;
     suivi = M.lignesSuivies(jusquA, { enregistrer: true });
     contacts = new Set(suivi.lignes.map(l => l.id_contact)).size;
     // Chaque fichier téléchargé laisse une trace : deux fichiers du même jour
     // envoyés à Exploration Modelo, ce sont des notes en double dans Modelo.
-    db.prepare('INSERT INTO acq_telechargements (par, jusqu_a, contacts, lignes) VALUES (?, ?, ?, ?)').run(req.moi.nom_complet, jusquA, contacts, suivi.lignes.length);
+    db.prepare('INSERT INTO acq_telechargements (par, jusqu_a, contacts, lignes) VALUES (?, ?, ?, ?)').run(par, jusquA, contacts, suivi.lignes.length);
     // Aucun appel ne doit pouvoir s'écrire dans la seconde du fichier après lui.
     L.attendreApres(jusquA);
   })();
+  return { suivi, contacts, jusquA };
+}
+router.get('/admin/report', admin, (req, res) => {
+  const csv = req.query.format === 'csv';
+  let suivi, contacts, jusquA;
+  if (csv) ({ suivi, contacts, jusquA } = sortirReport(req.moi.nom_complet));
   else { suivi = M.apercu(); jusquA = suivi.jusqu_a; contacts = new Set(suivi.lignes.map(l => l.id_contact)).size; }
   const lignes = suivi.lignes;
   if (csv) {
@@ -971,7 +978,7 @@ router.post('/admin/report/lignes/:id_ligne/renvoyer', admin, deciderLigne('RENV
 router.post('/admin/report/lignes/:id_ligne/classer', admin, deciderLigne('CLASSER'));
 router.post('/admin/report/lignes/:id_ligne/numero', admin, deciderLigne('NUMERO'));
 
-router.post('/admin/report/retour', admin, (req, res) => {
+const retourReport = (req, res) => {
   const csv = req.body?.csv;
   if (typeof csv !== 'string' || !csv.trim()) return res.status(400).json({ error: 'Aucun fichier de retour' });
   const { lignes, colonnes } = I.lire(csv);
@@ -1043,7 +1050,8 @@ router.post('/admin/report/retour', admin, (req, res) => {
   })();
   journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'MODELO_RETOUR', { details: { module: 'acquereurs', reportes, echecs, inconnus: inconnus.size } });
   res.json(reponse);
-});
+};
+router.post('/admin/report/retour', admin, retourReport);
 
 // Ce qui part chez Marine et les estimations à caler (aucune fiche créée chez
 // elles). Une ligne par personne et par type : le dernier appel qui en parle.
@@ -1258,4 +1266,6 @@ router.put('/admin/acces/:id', admin, (req, res) => {
 // Pour la page d'accueil des missions (adminRoutes).
 router.calculerFile = calculerFile;
 
+// Pour la porte à clé (pontModeloRoutes.js) : les mêmes fonctions que l'administrateur, rien d'autre.
+router.pont = { sortirReport, retourReport, apercu: () => M.apercu() };
 module.exports = router;

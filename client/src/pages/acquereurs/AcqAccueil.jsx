@@ -121,7 +121,7 @@ export default function AcqAccueil({ onCommencer, onAdmin, estAdmin }) {
           <button onClick={onAdmin} className="mt-2 w-full text-left rounded-xl border border-amber-300 bg-amber-50 text-quai-navy px-4 py-3 text-sm flex items-center gap-3">
             <Icon name="alert-triangle" size="sm" className="text-amber-700 shrink-0" />
             <span className="flex-1">
-              {d.a_valider > 0 && <span className="block"><b>{d.a_valider}</b> archivage{d.a_valider > 1 ? 's' : ''} à valider</span>}
+              {d.a_valider > 0 && <span className="block"><b>{d.a_valider}</b> fusion{d.a_valider > 1 ? 's' : ''} à valider</span>}
               {d.a_reporter > 0 && <span className="block"><b>{d.a_reporter}</b> contact{d.a_reporter > 1 ? 's' : ''} à reporter dans Modelo</span>}
               {d.a_decider > 0 && <span className="block"><b>{d.a_decider}</b> ligne{d.a_decider > 1 ? 's' : ''} de report en échec deux fois, en attente de votre décision</span>}
             </span>

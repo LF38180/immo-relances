@@ -206,14 +206,21 @@ function creationsEnAttente() {
 }
 
 // Les fiches dont l'archivage attend la validation de Loïck ou Thomas.
+// Depuis le 09/12/2026 (décision de Loïck : « pour les archivages des
+// acquéreurs, on peut s'abstenir de la vérification »), seule la FUSION de deux
+// recherches attend encore : elle ne se défait pas par un simple désarchivage
+// dans Modelo. L'archivage d'une recherche (décidé par l'appelante, ou parce
+// que le statut de la personne archive tout) part au report sans attendre. Un
+// archivage refusé avant cette date (archivage_valide = 0) reste refusé.
+const archivageAccorde = (f) => f.archivage_valide === 1 || (f.archivage_valide == null && f.decision !== 'FUSIONNER');
 function archivagesEnAttente() {
   return db.prepare(`SELECT f.*, c.nom, c.prenom, c.statut AS statut_contact FROM acq_fiches f
     JOIN acq_contacts c ON c.id_contact = f.id_contact
     WHERE f.archivage_valide IS NULL
       AND NOT (f.creee_appli = 1 AND f.id_modelo_cree IS NULL)
       AND NOT EXISTS (SELECT 1 FROM acq_hors_mission h WHERE h.id_contact = c.id_contact AND h.leve_le IS NULL AND h.reporter_appels = 0)
-      AND (f.decision IN ('ARCHIVER','FUSIONNER') OR c.statut IN (${STATUTS_ARCHIVANT.map(() => '?').join(',')}))
-    ORDER BY c.nom, c.prenom`).all(...STATUTS_ARCHIVANT);
+      AND f.decision = 'FUSIONNER'
+    ORDER BY c.nom, c.prenom`).all();
 }
 
 function aReporter() {
@@ -269,7 +276,7 @@ function lignesReport(jusquA) {
       // Une recherche « gardée » chez une personne dont le statut archive tout
       // (abandonné, déjà acheté…) n'est pas mise à jour : elle part à l'archivage.
       const garde = f.decision === 'GARDER' && !!fin && !archiveTout;
-      const archiver = (f.decision === 'ARCHIVER' || f.decision === 'FUSIONNER' || archiveTout) && f.archivage_valide === 1;
+      const archiver = (f.decision === 'ARCHIVER' || f.decision === 'FUSIONNER' || archiveTout) && archivageAccorde(f);
       // Le budget + 10 % ne part que s'il a été rediscuté : contact requalifié,
       // ou montant différent de celui de Modelo. Sinon une valeur simplement
       // pré-remplie était gonflée à chaque report.

@@ -103,7 +103,7 @@ const clore = (idc, corps) => req('l@t.fr', 'POST', `/acquereurs/contacts/${idc}
   db.prepare("UPDATE acq_contacts SET modelo_reporte_le = datetime('now', '-1 minute') WHERE id_contact = '51'").run();
   r = await clore('51', { cle: 'c', statut_final: 'REQUALIFIE', fiches: { 501: { decision: 'ARCHIVER', motif: 'projet abandonné' }, 'N-51-1': { decision: 'GARDER', projet: { ...resid, budget_max: 400000 } } } });
   t('appel enregistré', () => eq(r.statut, 201));
-  t('l’archivage de l’ancienne attend la validation, pas le projet créé', () => eq(M.archivagesEnAttente().map(f => f.id_fiche).join(','), '501'));
+  t('rien n’attend de validation : ni l’archivage de l’ancienne (09/12/2026), ni le projet créé', () => eq(M.archivagesEnAttente().map(f => f.id_fiche).join(','), ''));
   db.prepare("UPDATE acq_fiches SET archivage_valide = 1 WHERE id_fiche = '501'").run();
   lignes = M.lignesReport(quand());
   t('la ligne du projet porte son numéro Modelo, sans demande de création', () => { const l = lignes.find(l => l.id_fiche === '16049'); eq(!!l, true); eq(l.creer_fiche, ''); eq(l.ref_creation, ''); eq(l.type_bien_apres, 'Appartement/Maison'); });

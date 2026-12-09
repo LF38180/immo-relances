@@ -356,14 +356,14 @@ function Valider({ cle, onFait }) {
   const [f, setF] = useState(null), [choix, setChoix] = useState({})
   const charger = useCallback(() => api.get('/acquereurs/admin/a-valider').then(r => { setF(r.data.fiches); setChoix(Object.fromEntries(r.data.fiches.map(x => [x.id_fiche, true]))) }).catch(err), [])
   useEffect(() => { charger() }, [charger, cle])
-  if (!f) return <Bloc titre="Archivages à valider" icon="file-check"><p className="text-sm text-quai-muted animate-pulse">Chargement…</p></Bloc>
+  if (!f) return <Bloc titre="Fusions à valider" icon="file-check"><p className="text-sm text-quai-muted animate-pulse">Chargement…</p></Bloc>
   const valider = () => api.post('/acquereurs/admin/valider', { fiches: f.map(x => ({ id_fiche: x.id_fiche, accepte: !!choix[x.id_fiche] })) })
     .then(() => { toast.success('Validation enregistrée'); charger(); onFait?.() }).catch(err)
   const motif = (x) => x.decision === 'FUSIONNER' ? `doublon de la recherche n° ${x.fusion_dans}` : x.decision === 'ARCHIVER' ? x.motif_archivage : ({ ABANDONNE: 'projet abandonné', DEJA_ACHETE: 'a déjà acheté', DECEDE: 'décédé', NE_PLUS_CONTACTER: 'ne veut plus être contacté' })[x.statut_contact]
   return (
-    <Bloc titre={`Archivages à valider (${f.length})`} icon="file-check" aide="Aucune fiche n’est archivée dans Modelo sans cette validation.">
+    <Bloc titre={`Fusions à valider (${f.length})`} icon="file-check" aide="Une fusion de deux recherches attend votre accord. Les archivages simples partent au report sans validation.">
       {f.length === 0 ? <p className="text-sm text-quai-muted">Rien à valider.</p> : <>
-        <p className="text-xs text-quai-muted mb-2">Décochez une fiche pour refuser son archivage : elle reste active dans Modelo.</p>
+        <p className="text-xs text-quai-muted mb-2">Décochez une fiche pour refuser sa fusion : elle reste active dans Modelo.</p>
         <ul className="divide-y divide-quai-border text-sm">
           {f.map(x => (
             <li key={x.id_fiche}><label className="py-2 flex items-center gap-2.5 cursor-pointer">
@@ -413,7 +413,7 @@ function Report({ cle }) {
     catch (e) { setPanneau(x => ({ ...x, erreur: e.response?.data?.error || e.messageLisible || 'Action impossible.' })) }
   }
   // Ce que « Renvoyer » fera vraiment pour cette ligne.
-  const suiteRenvoi = (l) => (d?.retenues?.contacts || []).some(c => c.id_contact === l.id_contact) ? 'Cette personne a un archivage à valider : la ligne partira dans un fichier une fois l’archivage validé ou refusé.'
+  const suiteRenvoi = (l) => (d?.retenues?.contacts || []).some(c => c.id_contact === l.id_contact) ? 'Cette personne a une fusion à valider : la ligne partira dans un fichier une fois la fusion validée ou refusée.'
     : l.nature === 'CREATION' ? 'Elle partira dans le prochain fichier de report.'
     : l.voisine_traitee ? 'Elle repartira telle qu’elle était sortie. Les appels passés depuis partiront au report suivant, une fois celle-ci reportée.'
     : 'Elle partira dans le prochain fichier de report, avec les appels passés depuis s’il y en a.'
@@ -434,7 +434,7 @@ function Report({ cle }) {
         {/* Ce que ce fichier change dans Modelo, à relire avant de l'envoyer. */}
         {(d.reattributions?.length > 0 || d.archivages > 0) && (
           <details className="mt-2 rounded-lg bg-quai-light border border-quai-border px-3 py-2 text-sm">
-            <summary className="cursor-pointer text-quai-navy">Ce fichier demande {d.reattributions.length} réattribution{d.reattributions.length > 1 ? 's' : ''} de négociateur et {d.archivages} archivage{d.archivages > 1 ? 's' : ''} validé{d.archivages > 1 ? 's' : ''}</summary>
+            <summary className="cursor-pointer text-quai-navy">Ce fichier demande {d.reattributions.length} réattribution{d.reattributions.length > 1 ? 's' : ''} de négociateur et {d.archivages} archivage{d.archivages > 1 ? 's' : ''}</summary>
             <ul className="mt-1.5 text-xs text-quai-muted space-y-0.5">
               {d.reattributions.map(r => <li key={r.id_contact}>{r.prenom} {r.nom} (n° {r.id_contact}) : suivi par {r.vers}, sur le contact et sur ses recherches gardées</li>)}
             </ul>
@@ -446,7 +446,7 @@ function Report({ cle }) {
       </>}
       {/* Ce qui ne part pas dans le fichier, et pourquoi. */}
       {retenues > 0 && (
-        <p className="text-sm text-amber-800 mt-2" data-retenues>{retenues} ligne{pl(retenues)} attend{retenues > 1 ? 'ent' : ''} la validation d’un archivage ({d.retenues.contacts.map(c => `${c.prenom} ${c.nom}`).join(', ')}). Validez ou refusez dans « Archivages à valider », juste au-dessus. Les autres lignes partent normalement.</p>
+        <p className="text-sm text-amber-800 mt-2" data-retenues>{retenues} ligne{pl(retenues)} attend{retenues > 1 ? 'ent' : ''} la validation d’une fusion ({d.retenues.contacts.map(c => `${c.prenom} ${c.nom}`).join(', ')}). Validez ou refusez dans « Fusions à valider », juste au-dessus. Les autres lignes partent normalement.</p>
       )}
       {aDecider.length > 0 && (
         <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2" data-a-decider>
@@ -576,12 +576,12 @@ export function ReportBandeau({ onDetail }) {
       <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
         <div className="text-sm font-semibold text-quai-navy">Report dans Modelo</div>
         <div className="text-[11px] text-quai-muted leading-snug">
-          {bloque ? `${bloque.attente} archivage${bloque.attente > 1 ? 's' : ''} à valider avant de pouvoir reporter.`
+          {bloque ? `${bloque.attente} fusion${bloque.attente > 1 ? 's' : ''} à valider avant de pouvoir reporter.`
             : !d ? 'Chargement…'
             : n ? <><b className="text-quai-navy">{n}</b> contact{n > 1 ? 's' : ''} avec du nouveau à reporter ({d.fiches} ligne{d.fiches > 1 ? 's' : ''}).</>
             : retenues || aDecider ? 'Aucune ligne ne peut partir pour l’instant.'
             : 'Tout est reporté.'}
-          {retenues > 0 && <span className="block text-amber-800">{retenues} ligne{pl(retenues)} attend{retenues > 1 ? 'ent' : ''} la validation d’un archivage.</span>}
+          {retenues > 0 && <span className="block text-amber-800">{retenues} ligne{pl(retenues)} attend{retenues > 1 ? 'ent' : ''} la validation d’une fusion.</span>}
           {aDecider > 0 && <span className="block text-amber-800">{aDecider} ligne{pl(aDecider)} en échec deux fois : en attente de votre décision.</span>}
         </div>
       </div>

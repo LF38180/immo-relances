@@ -32,6 +32,8 @@ app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/courtage', require('./routes/courtageRoutes'));
 app.use('/api/operation', require('./routes/opRoutes'));
 app.use('/api/acquereurs', require('./routes/acqRoutes'));
+// Les deux portes à clé des reports Modelo (fermées tant que PONT_MODELO_CLE n'est pas posée).
+app.use('/api/pont/modelo', require('./routes/pontModeloRoutes'));
 
 // Public, sans donnée métier ni chemin : de quoi vérifier après un
 // déploiement que le fuseau est bon et que la base a survécu (sa taille

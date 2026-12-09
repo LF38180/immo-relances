@@ -1482,12 +1482,16 @@ router.post('/import', requireRole('admin'), (req, res) => {
 // simple affichage). Sans lui, une fiche jamais sortie a un `id_ligne` vide.
 // `arretees` : les fiches en échec deux fois, qui ne sortent plus et attendent
 // une décision.
-router.get('/modelo/a-reporter', requireRole('admin'), (req, res) => {
-  const enregistrer = req.query.enregistrer === '1';
+// (`sortirReport` sert aussi à la porte à clé, pontModeloRoutes.js.)
+function sortirReport(enregistrer) {
   const suivi = M.fichesSuivies({ enregistrer });
   // Le fichier sort : aucun appel ne doit pouvoir s'écrire, après lui, dans la
   // seconde du dernier élément qu'il contient (il ne serait jamais reporté).
   if (enregistrer) L.attendreApres(suivi.fiches.map(f => f.jusqu_a || '').sort().pop());
+  return suivi;
+}
+router.get('/modelo/a-reporter', requireRole('admin'), (req, res) => {
+  const suivi = sortirReport(req.query.enregistrer === '1');
   // Le compte rendu du dernier retour chargé, pour l'écran.
   const dernier = db.prepare("SELECT le, par, compte_rendu FROM modelo_retours WHERE mission = 'OPE' ORDER BY id DESC LIMIT 1").get();
   let compte_rendu = null; try { compte_rendu = dernier?.compte_rendu ? { le: dernier.le, par: dernier.par, ...JSON.parse(dernier.compte_rendu) } : null; } catch { /* illisible : rien */ }
@@ -1527,8 +1531,9 @@ router.get('/mail-recap', requireRole('admin'), (req, res) => {
   res.json({ chiffres, html: B.mailRecapHtml(chiffres) });
 });
 
-router.post('/modelo/retour', requireRole('admin'), (req, res) => {
-  const moi = identite(req);
+const retourReport = (req, res) => {
+  // Par la porte à clé, il n'y a pas de compte : l'auteur est « Échange automatique ».
+  const moi = req.pont || identite(req);
   const lignes = Array.isArray(req.body?.lignes) ? req.body.lignes : null;
   if (!lignes) return res.status(400).json({ error: 'lignes attendues' });
   const existe = db.prepare('SELECT id_modelo FROM op_contacts WHERE id_modelo = ?');
@@ -1606,7 +1611,8 @@ router.post('/modelo/retour', requireRole('admin'), (req, res) => {
   })();
   journaliser(moi, 'MODELO_RETOUR', { details: { reportees, echecs, inconnues: inconnues.length, ...(parLigne ? { par_ligne: true, arretees: arretees.length } : {}) } });
   res.json(reponse);
-});
+};
+router.post('/modelo/retour', requireRole('admin'), retourReport);
 
 // --- Pilotage ---------------------------------------------------------------
 //
@@ -1864,4 +1870,6 @@ router.put('/soiree/acces/:id', requireRole('admin'), (req, res) => {
   res.json({ ok: true });
 });
 
+// Pour la porte à clé (pontModeloRoutes.js) : les mêmes fonctions que l'administrateur, rien d'autre.
+router.pont = { sortirReport, retourReport, apercu: () => M.apercu() };
 module.exports = router;

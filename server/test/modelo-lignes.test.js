@@ -79,7 +79,7 @@ const decision = (qui, idLigne, quoi, corps = {}) => req(qui, 'POST', `/acquereu
   await clore('62', { fiches: { 621: { decision: 'GARDER', projet } } });
   await clore('63', { fiches: { 631: { decision: 'GARDER', projet: { ...projet, secteurs: ['Grenoble', 'Meylan'], quartiers_grenoble: [Q('Vallier'), Q('Saint-Bruno')] } }, 632: { decision: 'GARDER', projet } } });
   await clore('64', { fiches: { 641: { decision: 'GARDER', projet } }, nouvelles: [{ cle: 'NOUVEAU-1', projet: neuf }] });
-  await clore('65', { fiches: { 651: { decision: 'GARDER', projet }, 652: { decision: 'ARCHIVER', motif: 'projet ancien' } } });
+  await clore('65', { fiches: { 651: { decision: 'GARDER', projet }, 652: { decision: 'FUSIONNER', fusion_dans: '651' } } });   // une fusion : seule décision qui attend encore la validation (09/12/2026)
   await clore('66', { fiches: { 661: { decision: 'GARDER', projet }, 662: { decision: 'GARDER', projet: terrain } } });
   await clore('68', { fiches: { 681: { decision: 'GARDER', projet } }, nouvelles: [{ cle: 'NOUVEAU-1', projet: neuf }] });
 

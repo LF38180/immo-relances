@@ -206,4 +206,10 @@ function apercu() {
   return suivi;
 }
 
-module.exports = { fichesAReporter, fichesSuivies, apercu };
+// Les colonnes du fichier de report, dans l'ordre. Les mêmes que COLS_REPORT de
+// l'écran (ListingPage.jsx) : un essai vérifie que les deux listes ne divergent pas.
+const COLONNES_REPORT = ['id_modelo', 'nom', 'prenom', 'agent', 'date_note', 'commentaire', 'stop_tel', 'stop_mail',
+  'email_avant', 'email_apres', 'tel_port_avant', 'tel_port_apres', 'tel_fixe_avant', 'tel_fixe_apres',
+  'adresse_avant', 'adresse_apres', 'cp_avant', 'cp_apres', 'commune_avant', 'commune_apres', 'a_proposer_a_loick', 'jusqu_a', 'id_ligne'];
+
+module.exports = { fichesAReporter, fichesSuivies, apercu, COLONNES_REPORT };
