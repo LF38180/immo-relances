@@ -12,6 +12,8 @@ const { db } = require('../src/database.js');
 const I = require('../src/utils/acqImport');
 const MA = require('../src/utils/acqModelo');
 const MO = require('../src/utils/opModelo');
+// Le mécanisme d'accord est éteint depuis le 10/12/2026 : ces essais le rallument pour le vérifier quand même.
+require('../src/utils/modeloLignes').reglages.soumis = new Set(['CREATION', 'CONSULTANT', 'PROPOSITION']);
 let ok = 0, ko = 0;
 const t = (n, f) => { try { f(); console.log('  ok  ', n); ok++; }
   catch (e) { console.log('  KO  ', n, '→', e.message); ko++; } };

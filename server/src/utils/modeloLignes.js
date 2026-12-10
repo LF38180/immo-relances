@@ -282,6 +282,14 @@ function attendreApres(borne, { maintenant = () => db.prepare("SELECT datetime('
 //   en attente, ou on saisit son numéro si elle a été créée à la main.
 // Le téléchargement à la main n'en tient pas compte : le fichier que Loïck
 // remet lui-même vaut accord, comme avant.
+//
+// DÉCISION DE LOÏCK DU 10/12/2026 : « je ne veux plus qu'il y en ait. Le plus
+// simple et autonome possible. » Plus aucune ligne n'attend son accord : la
+// liste des cas soumis (`reglages.soumis`) est vide, tout part et se saisit au
+// premier passage. Le mécanisme reste en place, éteint ; pour remettre un cas
+// sous accord, ajouter son code ici (CREATION, CONSULTANT, PROPOSITION). La
+// fusion garde son écran « Fusions à valider » : elle ne se défait pas.
+const reglages = { soumis: new Set() };
 const plein = (v) => String(v ?? '').trim() !== '';
 const COLONNES_SENSIBLES = { ACQ: ['nego_contact_cible', 'nego_fiche_cible', 'a_proposer_a_loick'], OPE: ['a_proposer_a_loick'] };
 function raisonsSensibles(mission, contenu) {
@@ -292,7 +300,7 @@ function raisonsSensibles(mission, contenu) {
     if (plein(l.nego_fiche_cible) && !plein(l.creer_fiche)) r.push({ code: 'CONSULTANT', texte: `la recherche passe à ${String(l.nego_fiche_cible).trim()}` });
   }
   if (plein(l.a_proposer_a_loick)) r.push({ code: 'PROPOSITION', texte: `à vous proposer : ${String(l.a_proposer_a_loick).trim()}` });
-  return r;
+  return r.filter(x => reglages.soumis.has(x.code));
 }
 const contenuDe = (r) => { try { return JSON.parse(r.contenu || '{}') || {}; } catch { return {}; } };
 // Ce qu'il faut savoir d'une ligne telle qu'elle sort : attend-elle son oui ?
@@ -347,4 +355,4 @@ const classees = (mission, limite = 50) => db.prepare(`SELECT id_ligne, id_ref, 
 
 module.exports = { MAX_ECHECS, empreinte, arretee, aPasser, traitee, sortiesDe, parId, lignesDe, emission, creation, preparerLot, preparerCreation,
   noterRetour, emissionDe, emissionClose, rattacher, solder, solderCreation, decider, classees, voisineTraitee, dateRetour, attendreApres,
-  COLONNES_SENSIBLES, raisonsSensibles, etatAccord, lignesSensibles, accorder, compteurs };
+  reglages, COLONNES_SENSIBLES, raisonsSensibles, etatAccord, lignesSensibles, accorder, compteurs };
