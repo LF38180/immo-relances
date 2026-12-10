@@ -329,9 +329,18 @@ function Ecartes({ cle }) {
   const charger = useCallback(() => api.get('/acquereurs/admin/contacts').then(r => setD(r.data)).catch(err), [])
   useEffect(() => { charger() }, [charger, cle])
   if (!d) return <Bloc titre="Personnes hors de la file" icon="phone-off"><p className="text-sm text-quai-muted animate-pulse">Chargement…</p></Bloc>
-  const ecartes = d.contacts.filter(c => c.exclu || c.statut === 'FAUX_NUMERO')
-  const parMotif = ecartes.reduce((m, c) => { const k = c.exclu ? (d.libelles[c.exclu] || c.exclu) : 'Faux numéro'; (m[k] = m[k] || []).push(c); return m }, {})
-  const reintegrer = (c) => api.post(`/acquereurs/admin/contacts/${c.id_contact}/reintegrer`, { tel_portable: tel[c.id_contact] || null }).then(() => { toast.success('Remis dans la file'); charger() }).catch(err)
+  // Les fiches marquées doublon par l'appelante (issue « Doublon ») sont ici aussi,
+  // avec de qui elles sont le doublon. « Remettre dans la file » lève le doublon.
+  const ecartes = d.contacts.filter(c => c.exclu || c.statut === 'FAUX_NUMERO' || c.doublon_motif)
+  const parMotif = ecartes.reduce((m, c) => { const k = c.exclu ? (d.libelles[c.exclu] || c.exclu) : c.doublon_motif ? 'Doublon signalé à l’appel' : 'Faux numéro'; (m[k] = m[k] || []).push(c); return m }, {})
+  const reintegrer = (c) => api.post(`/acquereurs/admin/contacts/${c.id_contact}/reintegrer`, { tel_portable: tel[c.id_contact] || null }).then((r) => {
+    // Le message dit où est vraiment la fiche : un doublon levé ne la remet dans
+    // la file que si rien d'autre ne l'en écarte (statut d'avant, stop, exclusion).
+    const x = r.data || {}
+    const etat = !x.doublon_leve ? 'Remis dans la file' : x.dans_la_file ? 'Doublon levé, fiche remise dans la file' : `Doublon levé, la fiche reste : ${x.reste}`
+    if (x.doublon_deja_parti) toast.success(`${etat}. Le doublon était déjà parti dans un report Modelo : la note et les archivages sont à reprendre dans Modelo.`, { duration: 9000 })
+    else toast.success(etat, x.doublon_leve && !x.dans_la_file ? { duration: 7000 } : undefined)
+    charger() }).catch(err)
   return (
     <Bloc titre={`Personnes hors de la file (${ecartes.length} sur ${d.contacts.length})`} icon="phone-off" aide="Elles ne sont pas proposées à l’appel. Une fiche complétée peut revenir dans la file.">
       {ecartes.length === 0 && <p className="text-sm text-quai-muted">Personne n’est écarté.</p>}
@@ -340,9 +349,10 @@ function Ecartes({ cle }) {
           <ul className="mt-1 divide-y divide-quai-border text-sm">
             {liste.map(c => (
               <li key={c.id_contact} className="py-1.5 flex flex-wrap items-center gap-2">
-                <span className="flex-1 min-w-[10rem]">{c.prenom} {c.nom} <span className="text-[11px] text-quai-muted">n° {c.id_contact}{c.suivi_par ? ` · suivi par ${c.suivi_par}` : ''}{c.tel_portable ? ` · ${c.tel_portable}` : ''}{c.sorti_motif ? ` · ${c.sorti_motif}` : ''}</span></span>
-                {['SANS_TELEPHONE', null].includes(c.exclu) && <input className="input max-w-[10rem]" placeholder="Nouveau portable" aria-label="Nouveau portable" type="tel" inputMode="tel" value={tel[c.id_contact] || ''} onChange={e => setTel(t => ({ ...t, [c.id_contact]: e.target.value }))} />}
-                {!['STOP_TEL', 'OPPOSITION'].includes(c.exclu) && <button className="btn-secondary btn-sm" onClick={() => reintegrer(c)}>Remettre dans la file</button>}
+                <span className="flex-1 min-w-[10rem]">{c.prenom} {c.nom} <span className="text-[11px] text-quai-muted">n° {c.id_contact}{c.suivi_par ? ` · suivi par ${c.suivi_par}` : ''}{c.tel_portable ? ` · ${c.tel_portable}` : ''}{c.sorti_motif ? ` · ${c.sorti_motif}` : ''}{c.doublon_motif ? ` · ${c.doublon_motif}${c.doublon_par ? `, signalé par ${c.doublon_par}` : ''}${c.doublon_note ? ` : ${c.doublon_note}` : ''}` : ''}</span></span>
+                {['SANS_TELEPHONE', null].includes(c.exclu) && !c.doublon_motif && <input className="input max-w-[10rem]" placeholder="Nouveau portable" aria-label="Nouveau portable" type="tel" inputMode="tel" value={tel[c.id_contact] || ''} onChange={e => setTel(t => ({ ...t, [c.id_contact]: e.target.value }))} />}
+                {!['STOP_TEL', 'OPPOSITION'].includes(c.exclu) ? <button className="btn-secondary btn-sm" onClick={() => reintegrer(c)}>Remettre dans la file</button>
+                  : c.doublon_motif ? <button className="btn-secondary btn-sm" title="Lève le doublon seulement : l’exclusion reste" onClick={() => reintegrer(c)}>Lever le doublon</button> : null}
               </li>
             ))}
           </ul>

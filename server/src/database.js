@@ -1233,6 +1233,35 @@ if (!db.prepare('PRAGMA table_info(acq_transmissions)').all().some(c => c.name =
   if (!cols.includes('reporter_appels')) db.exec("ALTER TABLE acq_hors_mission ADD COLUMN reporter_appels INTEGER NOT NULL DEFAULT 0");
 }
 
+// Mission Acquéreurs : les doublons repérés par l'appelante (09/12/2026). La
+// fiche ouverte est la même personne qu'un autre contact : elle sort de la
+// file (statut DOUBLON sur le contact), sans validation de l'administration.
+// Une ligne par signalement, jamais effacée : une annulation pose `annule_le`.
+// `id_contact_garde` : le contact gardé, s'il est dans l'appli ; `numero_saisi` :
+// son numéro Modelo tapé à la main ; `non_retrouve` = 1 : ni l'un ni l'autre.
+// `statut_avant` et `rappel_avant` : ce que la fiche valait avant, pour le lui
+// rendre si l'administration la remet dans la file. Table neuve, sans clé
+// étrangère (comme acq_hors_mission) : rien d'existant n'est modifié.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS acq_doublons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_contact TEXT NOT NULL,
+    id_contact_garde TEXT,
+    numero_saisi TEXT,
+    non_retrouve INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    user_id INTEGER, madame_fichier TEXT,
+    le TEXT NOT NULL DEFAULT (datetime('now')),
+    annule_le TEXT, annule_par TEXT,
+    statut_avant TEXT, rappel_avant TEXT, statut_le_avant TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_acq_doublons_contact ON acq_doublons(id_contact);
+  CREATE INDEX IF NOT EXISTS idx_acq_doublons_garde ON acq_doublons(id_contact_garde);
+`);
+// `statut_le_avant` : la date du statut d'avant, rendue telle quelle à l'annulation.
+if (!db.prepare('PRAGMA table_info(acq_doublons)').all().some(c => c.name === 'statut_le_avant'))
+  db.exec('ALTER TABLE acq_doublons ADD COLUMN statut_le_avant TEXT');
+
 // Soirée : adresses e-mail dont l'invitation est revenue en erreur. Une ligne
 // par adresse. `definitif` = 1 : l'adresse est morte (inexistante, bloquée) ;
 // 0 : boîte pleine, l'adresse existe. Rien ne se supprime : une erreur saisie

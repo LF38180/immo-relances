@@ -13,7 +13,7 @@ const ISSUE_LIB = { JOINT: 'joint', REPONDEUR: 'répondeur', PAS_DE_REPONSE: 'pa
   A_RAPPELER: 'à rappeler', NE_PLUS_CONTACTER: 'ne plus contacter', ERREUR_IDENTITE: 'pas la bonne personne', DECEDE: 'décédé' }
 const STATUT_LIB = { REQUALIFIE: 'requalifié', A_RAPPELER: 'à rappeler', EN_PAUSE: 'en pause', ABANDONNE: 'abandonné',
   DEJA_ACHETE: 'déjà acheté', SANS_REPONSE: 'sans réponse (4 essais)', NE_PLUS_CONTACTER: 'ne plus contacter',
-  ERREUR_IDENTITE: 'pas la bonne personne', DECEDE: 'décédé', FAUX_NUMERO: 'faux numéro' }
+  ERREUR_IDENTITE: 'pas la bonne personne', DECEDE: 'décédé', FAUX_NUMERO: 'faux numéro', DOUBLON: 'doublon' }
 const jour = (d) => d ? new Date(String(d).replace(' ', 'T') + 'Z').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : ''
 const heure = (d) => d ? new Date(String(d).replace(' ', 'T') + 'Z').toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''
 const libelle = (c) => c.canal === 'SMS' ? 'SMS envoyé' : c.canal === 'MAIL' ? 'mail envoyé' : (STATUT_LIB[c.statut_final] || ISSUE_LIB[c.issue] || 'appelé')

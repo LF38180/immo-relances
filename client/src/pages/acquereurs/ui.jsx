@@ -15,6 +15,7 @@ export const STATUTS = {
   ERREUR_IDENTITE: { l: 'Pas la bonne personne', c: 'bg-quai-light text-quai-muted border-quai-border' },
   DECEDE: { l: 'Décédé', c: 'bg-quai-light text-quai-muted border-quai-border' },
   FAUX_NUMERO: { l: 'Faux numéro', c: 'bg-amber-50 text-amber-900 border-amber-200' },
+  DOUBLON: { l: 'Doublon', c: 'bg-quai-light text-quai-muted border-quai-border' },
 }
 
 export function Pastille({ children, ton = 'neutre' }) {

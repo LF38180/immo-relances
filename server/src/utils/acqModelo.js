@@ -11,11 +11,14 @@ const L = require('./modeloLignes');
 
 const PREFIXE = '[MISSION ACQUÉREURS 2026]';
 const TYPE_NOTE = 'Appel téléphonique';
-const STATUTS_ARCHIVANT = ['ABANDONNE', 'DEJA_ACHETE', 'DECEDE', 'NE_PLUS_CONTACTER'];
+// DOUBLON (09/12/2026) : la fiche est le doublon d'un autre contact, ses
+// recherches partent à l'archivage par ce même chemin — sauf si le contact
+// gardé n'a pas été retrouvé (voir `archiveTout` dans lignesReport).
+const STATUTS_ARCHIVANT = ['ABANDONNE', 'DEJA_ACHETE', 'DECEDE', 'NE_PLUS_CONTACTER', 'DOUBLON'];
 const LIB_STATUT = { REQUALIFIE: 'requalifié', A_RAPPELER: 'à rappeler', EN_PAUSE: 'projet en pause',
   ABANDONNE: 'projet abandonné', DEJA_ACHETE: 'a déjà acheté', SANS_REPONSE: 'sans réponse après 4 tentatives',
   NE_PLUS_CONTACTER: 'ne souhaite plus être contacté', ERREUR_IDENTITE: 'erreur d’identité', DECEDE: 'décédé',
-  FAUX_NUMERO: 'faux numéro' };
+  FAUX_NUMERO: 'faux numéro', DOUBLON: 'doublon' };
 const LIB_ISSUE = { REPONDEUR: 'répondeur', PAS_DE_REPONSE: 'pas de réponse', FAUX_NUMERO: 'faux numéro' };
 
 // Le mandat de recherche, en clair : « accepté le 20/11 (exclusif) ».
@@ -200,7 +203,8 @@ const resumeNouveau = (f) => { const p = json(f.requalif);
 function creationsEnAttente() {
   return db.prepare(`SELECT f.id_fiche, f.id_contact, f.type_bien, f.requalif, f.creee_le, f.creee_par, c.nom, c.prenom FROM acq_fiches f
     JOIN acq_contacts c ON c.id_contact = f.id_contact
-    WHERE f.creee_appli = 1 AND f.id_modelo_cree IS NULL AND f.decision = 'GARDER' ORDER BY f.creee_le`).all()
+    WHERE f.creee_appli = 1 AND f.id_modelo_cree IS NULL AND f.decision = 'GARDER'
+      AND NOT ${DOUBLON_RETROUVE('f.id_contact')} ORDER BY f.creee_le`).all()
     .map(f => ({ id_fiche: f.id_fiche, id_contact: f.id_contact, nom: f.nom, prenom: f.prenom, creee_le: f.creee_le, creee_par: f.creee_par, resume: resumeNouveau(f),
       suivi: etatCreation(f.id_contact, f.id_fiche) }));
 }
@@ -223,55 +227,120 @@ function archivagesEnAttente() {
     ORDER BY c.nom, c.prenom`).all();
 }
 
+// Le contact gardé d'un doublon : celui choisi dans la liste, ou celui dont le
+// numéro a été saisi à la main (s'il est, ou arrive plus tard, dans l'appli).
+// Dans ce second cas, la note a pu partir avant que le contact n'arrive par
+// import (ligne suivie sous son seul numéro, sans date de report) : si elle
+// est déjà reportée ou classée, elle ne repart pas sous un autre identifiant.
+const NOTE_EXTERNE_FAITE = `EXISTS (SELECT 1 FROM modelo_lignes m WHERE m.mission = 'ACQ' AND m.id_ref = d.numero_saisi AND m.depuis = ''
+  AND m.nature <> 'CREATION' AND m.statut IN ('REPORTE', 'CLASSEE') AND instr(m.contenu, 'le contact n° ' || d.id_contact || ' ') > 0)`;
+const GARDE_EST = (id) => `(d.id_contact_garde = ${id} OR (d.id_contact_garde IS NULL AND d.non_retrouve = 0 AND d.numero_saisi = ${id} AND NOT ${NOTE_EXTERNE_FAITE}))`;
+// La fiche est le doublon (en cours) d'un contact retrouvé : ses recherches
+// s'archivent, on n'en crée donc pas de nouvelle chez elle.
+const DOUBLON_RETROUVE = (id) => `EXISTS (SELECT 1 FROM acq_doublons x WHERE x.id_contact = ${id} AND x.annule_le IS NULL AND x.non_retrouve = 0)`;
 function aReporter() {
   return db.prepare(`SELECT c.* FROM acq_contacts c
-    WHERE (EXISTS (SELECT 1 FROM acq_appels a WHERE a.id_contact = c.id_contact
+    WHERE ((EXISTS (SELECT 1 FROM acq_appels a WHERE a.id_contact = c.id_contact
       AND a.horodatage > COALESCE(c.modelo_reporte_le, ''))
       -- Un projet saisi à l'appel attend sa création dans Modelo : le contact
       -- reste à reporter tant que le numéro n'est pas revenu.
-      ${ENVOI_CREATIONS ? "OR EXISTS (SELECT 1 FROM acq_fiches f WHERE f.id_contact = c.id_contact AND f.creee_appli = 1 AND f.id_modelo_cree IS NULL AND f.decision = 'GARDER')" : ''})
+      ${ENVOI_CREATIONS ? `OR (EXISTS (SELECT 1 FROM acq_fiches f WHERE f.id_contact = c.id_contact AND f.creee_appli = 1 AND f.id_modelo_cree IS NULL AND f.decision = 'GARDER')
+        AND NOT ${DOUBLON_RETROUVE('c.id_contact')})` : ''})
       -- Sorti hors mission par fichier : Modelo est déjà à jour, plus aucune ligne de
       -- report. Sorti d'office (autre mission) : les appels déjà passés partent.
-      AND NOT EXISTS (SELECT 1 FROM acq_hors_mission h WHERE h.id_contact = c.id_contact AND h.leve_le IS NULL AND h.reporter_appels = 0)
+      AND NOT EXISTS (SELECT 1 FROM acq_hors_mission h WHERE h.id_contact = c.id_contact AND h.leve_le IS NULL AND h.reporter_appels = 0))
+      -- Un doublon signalé depuis le dernier report : la fiche doublon, et le
+      -- contact gardé, ont chacun une note à recevoir (même sortis hors mission).
+      OR EXISTS (SELECT 1 FROM acq_doublons d WHERE d.annule_le IS NULL AND d.le > COALESCE(c.modelo_reporte_le, '')
+        AND (d.id_contact = c.id_contact OR ${GARDE_EST('c.id_contact')}))
     ORDER BY c.nom, c.prenom`).all();
 }
 
 function lignesReport(jusquA) {
   const lignes = [];
   const sortisDOffice = new Set(db.prepare('SELECT id_contact FROM acq_hors_mission WHERE leve_le IS NULL AND reporter_appels = 1').all().map(x => x.id_contact));
+  // Sortis hors mission par fichier : Modelo est déjà à jour, leurs appels ne
+  // partent pas. Ils ne sont ici que pour la note d'un doublon.
+  const sansAppels = new Set(db.prepare('SELECT id_contact FROM acq_hors_mission WHERE leve_le IS NULL AND reporter_appels = 0').all().map(x => x.id_contact));
+  const nomDe = db.prepare('SELECT nom, prenom FROM acq_contacts WHERE id_contact = ?');
+  const identite = (x) => [x?.nom, x?.prenom].map(v => String(v || '').trim()).filter(Boolean).join(' ');
   for (const c of aReporter()) {
-    const appels = db.prepare(`SELECT * FROM acq_appels WHERE id_contact = ? AND horodatage > COALESCE(?, '') AND horodatage <= ?
+    const horsReport = sansAppels.has(c.id_contact);
+    const appels = horsReport ? [] : db.prepare(`SELECT * FROM acq_appels WHERE id_contact = ? AND horodatage > COALESCE(?, '') AND horodatage <= ?
       ORDER BY horodatage`).all(c.id_contact, c.modelo_reporte_le, jusquA);
-    if (!appels.length) {
+    // Les doublons signalés depuis le dernier report (09/12/2026). `soi` : cette
+    // fiche est le doublon d'un autre contact. `gardes` : d'autres fiches ont
+    // été déclarées doublons de ce contact-ci, qui est celui que l'on garde.
+    const dbls = db.prepare(`SELECT d.* FROM acq_doublons d WHERE d.annule_le IS NULL AND d.le > COALESCE(?, '') AND d.le <= ?
+      AND (d.id_contact = ? OR ${GARDE_EST('?')}) ORDER BY d.id`).all(c.modelo_reporte_le, jusquA, c.id_contact, c.id_contact, c.id_contact);
+    const soi = dbls.filter(x => x.id_contact === c.id_contact).pop() || null;
+    const gardes = dbls.filter(x => x.id_contact !== c.id_contact);
+    // Le signalement en cours de cette fiche, qu'il soit ou non dans ce lot.
+    const enCours = c.statut === 'DOUBLON' ? (db.prepare('SELECT * FROM acq_doublons WHERE id_contact = ? AND annule_le IS NULL ORDER BY id DESC LIMIT 1').get(c.id_contact) || null) : null;
+    const sansCreation = !!enCours && !enCours.non_retrouve;
+    if (!appels.length && !soi && !gardes.length) {
       // Plus aucun appel à reporter, mais un projet attend sa création : sa
       // ligne seule, sans note (la note est déjà partie avec l'appel).
-      if (ENVOI_CREATIONS) for (const f of db.prepare("SELECT * FROM acq_fiches WHERE id_contact = ? AND creee_appli = 1 AND id_modelo_cree IS NULL AND decision = 'GARDER' ORDER BY id_fiche").all(c.id_contact))
+      if (ENVOI_CREATIONS && !horsReport && !sansCreation) for (const f of db.prepare("SELECT * FROM acq_fiches WHERE id_contact = ? AND creee_appli = 1 AND id_modelo_cree IS NULL AND decision = 'GARDER' ORDER BY id_fiche").all(c.id_contact))
         lignes.push(ligneCreation(c, f, jusquA));
       continue;
     }
     const fin = [...appels].reverse().find(a => a.statut_final);
+    // Qui, et quand : l'appel abouti, sinon le dernier appel, sinon le doublon.
+    const evt = soi || gardes[gardes.length - 1] || null;
+    const dernier = fin || appels[appels.length - 1] || { madame_fichier: evt.madame_fichier, horodatage: evt.le };
+    // Ce que le doublon ajoute à la note. Sur la fiche doublon : de qui elle est
+    // le doublon, et la note de l'appelante. Sur le contact gardé : une phrase,
+    // rien d'autre ne change chez lui (ni consultant, ni recherche).
+    const phrasesDoublon = [];
+    if (soi) {
+      const num = soi.id_contact_garde || soi.numero_saisi;
+      const qui = soi.id_contact_garde ? identite(nomDe.get(soi.id_contact_garde)) : '';
+      phrasesDoublon.push(`${soi.non_retrouve ? 'Doublon, contact non retrouvé.' : `Doublon du contact n° ${num}${qui ? ` (${qui})` : ''}.`}${soi.note ? ' ' + soi.note : ''}`);
+    }
+    for (const g of gardes) { const qui = identite(nomDe.get(g.id_contact));
+      phrasesDoublon.push(`Doublon repéré : le contact n° ${g.id_contact}${qui ? ` (${qui})` : ''} est la même personne, ses recherches ont été archivées.`); }
+    // Le doublon dont on connaît le contact gardé : ses recherches s'archivent.
+    const doublonArchive = c.statut === 'DOUBLON' && !!soi && !soi.non_retrouve;
     const d = fusionDetails(appels);
     const co = d.coordonnees || {};
     const toutes = db.prepare('SELECT * FROM acq_fiches WHERE id_contact = ? ORDER BY id_fiche').all(c.id_contact);
     // Les projets à créer n'ont pas de ligne tant que l'envoi n'est pas ouvert.
     // Les projets à créer ont leur propre ligne, ajoutée après celles des recherches.
     const fiches = toutes.filter(f => !aCreer(f));
-    const note = noteContact(c, appels, toutes);
+    const noteAppels = appels.length ? noteContact(c, appels, toutes) : null;
+    const note = phrasesDoublon.length ? [noteAppels || PREFIXE, ...phrasesDoublon].join(' ') : noteAppels;
     // La réattribution et la mise à jour des fiches ne partent que si CE lot
     // contient l'appel abouti : après un report, une simple tentative sur un
     // contact requalifié ne donne qu'une note (et `fin` n'existe pas).
-    const requal = c.statut === 'REQUALIFIE' && !!fin;
+    // Le statut qui compte pour le report. Une fiche marquée doublon sans que ses
+    // recherches s'archivent pour cela (« non retrouvé ») garde les effets de son
+    // statut d'avant : un « abandonné » pas encore reporté archive toujours.
+    const statutAvant = enCours ? (enCours.statut_avant || null) : null;
+    const statutMetier = c.statut === 'DOUBLON' && !doublonArchive ? statutAvant : c.statut;
+    const requal = statutMetier === 'REQUALIFIE' && !!fin;
     // Sortie d'office : la personne reste au conseiller de l'autre mission.
     // Sa note et la mise à jour de sa recherche partent, pas la réattribution.
     const resteAilleurs = sortisDOffice.has(c.id_contact);
-    const archiveTout = STATUTS_ARCHIVANT.includes(c.statut);
+    // « Doublon, contact non retrouvé » n'archive rien : on ne sait pas quoi garder.
+    // (Le statut DOUBLON n'archive que si CE lot porte le doublon retrouvé.)
+    const archiveTout = STATUTS_ARCHIVANT.includes(statutMetier);
     const vendeur = !!fin && d.vendre?.doit_vendre === 'OUI' && !/vendeur/i.test(c.type_contact || '');
     const av = (k) => { const x = co[k]; return x && ['MODIFIE', 'A_SUPPRIMER'].includes(x.etat) ? (typeof x.avant === 'object' ? Object.values(x.avant || {}).filter(Boolean).join(' ') : x.avant || '') : ''; };
     // Une adresse « à supprimer » est une adresse fausse : NPAI, comme dans
     // l'opération anciens clients.
     const ap = (k) => { const x = co[k]; if (!x) return ''; if (x.etat === 'A_SUPPRIMER') return k === 'adresse' ? '(NPAI : adresse fausse)' : '(supprimer)';
       return ['MODIFIE', 'AJOUTE'].includes(x.etat) ? (typeof x.apres === 'object' ? [x.apres.adresse, x.apres.code_postal, x.apres.commune].filter(Boolean).join(' ') : x.apres || '') : ''; };
-    fiches.forEach((f, i) => {
+    // Sans appel dans le lot, seul le doublon retrouvé touche aux recherches
+    // (archivage). Le contact gardé, ou le doublon « non retrouvé », ne
+    // reçoivent qu'une note : une seule ligne, portée par la première recherche.
+    const aParcourir = appels.length || doublonArchive ? fiches : [];
+    // (Seulement pour un doublon : une personne appelée qui n'a aucune recherche
+    // ne sortait aucune ligne avant, et n'en sort toujours aucune.)
+    if (!aParcourir.length && phrasesDoublon.length) lignes.push({ ...Object.fromEntries(COLONNES.map(k => [k, ''])),
+      id_contact: c.id_contact, id_fiche: fiches[0] ? idModelo(fiches[0]) : '', nom: c.nom || '', prenom: c.prenom || '',
+      agent: dernier.madame_fichier || '', date_note: jj(dernier.horodatage), type_note: TYPE_NOTE, commentaire: note, jusqu_a: jusquA });
+    aParcourir.forEach((f, i) => {
       const p = json(f.requalif);
       // Une recherche « gardée » chez une personne dont le statut archive tout
       // (abandonné, déjà acheté…) n'est pas mise à jour : elle part à l'archivage.
@@ -289,12 +358,14 @@ function lignesReport(jusquA) {
       const repli = garde ? Z.mentionRepli(loc) : '';
       const motif = f.decision === 'FUSIONNER' ? `doublon de la recherche n° ${f.fusion_dans}, conservée et mise à jour`
         : f.decision === 'ARCHIVER' ? (f.motif_archivage || 'projet ancien')
-        : archiveTout ? LIB_STATUT[c.statut] : '';
+        : doublonArchive ? `doublon du contact n° ${soi.id_contact_garde || soi.numero_saisi}`
+        : archiveTout ? LIB_STATUT[statutMetier] : '';
       lignes.push({
         id_contact: c.id_contact, id_fiche: idModelo(f), nom: c.nom || '', prenom: c.prenom || '',
-        agent: fin?.madame_fichier || appels[appels.length - 1].madame_fichier, date_note: jj((fin || appels[appels.length - 1]).horodatage),
+        agent: dernier.madame_fichier, date_note: jj(dernier.horodatage),
         type_note: TYPE_NOTE, commentaire: i === 0 ? (note || '') : '',
-        stop_tel: i === 0 && c.statut === 'NE_PLUS_CONTACTER' ? 'OUI' : '', stop_mail: i === 0 && d.stop_mail ? 'OUI' : '',
+        // (Une opposition pas encore reportée garde son stop, même si la fiche a été marquée doublon depuis.)
+        stop_tel: i === 0 && (c.statut === 'NE_PLUS_CONTACTER' || statutAvant === 'NE_PLUS_CONTACTER') ? 'OUI' : '', stop_mail: i === 0 && d.stop_mail ? 'OUI' : '',
         tel_portable_avant: i === 0 ? av('tel_portable') : '', tel_portable_apres: i === 0 ? ap('tel_portable') : '',
         tel_fixe_avant: i === 0 ? av('tel_fixe') : '', tel_fixe_apres: i === 0 ? ap('tel_fixe') : '',
         email_avant: i === 0 ? av('email') : '', email_apres: i === 0 ? ap('email') : '',
@@ -316,10 +387,10 @@ function lignesReport(jusquA) {
         nego_fiche_cible: requal && garde && !resteAilleurs ? fin.madame_fichier : '',
         // Projet actif confirmé à l'appel : l'acquéreur doit recevoir les biens,
         // d'office (Loïck, 25/11). L'état se lit recherche par recherche.
-        alerte_mail: garde ? (p.etat_projet === 'ACTIF' ? 'oui' : p.etat_projet === 'EN_PAUSE' ? 'non' : requal ? 'oui' : c.statut === 'EN_PAUSE' ? 'non' : '')
+        alerte_mail: garde ? (p.etat_projet === 'ACTIF' ? 'oui' : p.etat_projet === 'EN_PAUSE' ? 'non' : requal ? 'oui' : statutMetier === 'EN_PAUSE' ? 'non' : '')
           : (archiver || (archiveTout && f.decision === 'GARDER') ? 'non' : ''),
         archiver_fiche: archiver ? 'oui' : '',
-        commentaire_fiche: archiver ? `${PREFIXE} Fiche archivée le ${jj(f.decision_le || fin?.horodatage)} par ${fin?.madame_fichier || ''} : ${motif}.` : '',
+        commentaire_fiche: archiver ? `${PREFIXE} Fiche archivée le ${jj(f.decision_le || fin?.horodatage || soi?.le)} par ${fin?.madame_fichier || soi?.madame_fichier || ''} : ${motif}.` : '',
         fusion_dans: archiver && f.decision === 'FUSIONNER' ? (toutes.find(x => x.id_fiche === f.fusion_dans)?.id_modelo_cree || f.fusion_dans || '') : '',
         type_contact_ajout: i === 0 && vendeur ? 'Vendeur' : '',
         a_proposer_a_loick: [i === 0 && vendeur ? 'oui' : '', repli].filter(Boolean).join(' ; '),
@@ -328,8 +399,21 @@ function lignesReport(jusquA) {
         creer_fiche: '', ref_creation: '', id_ligne: '',
       });
     });
-    if (ENVOI_CREATIONS) for (const f of toutes.filter(x => aCreer(x) && x.decision === 'GARDER')) lignes.push(ligneCreation(c, f, jusquA, fin, d));
+    // (On ne crée pas une recherche sur une fiche que l'on archive comme doublon,
+    // ni pour une personne sortie hors mission.)
+    if (ENVOI_CREATIONS && !doublonArchive && !sansCreation && !horsReport) for (const f of toutes.filter(x => aCreer(x) && x.decision === 'GARDER')) lignes.push(ligneCreation(c, f, jusquA, fin, d));
   }
+  // Le contact gardé connu par son seul numéro Modelo (saisi par l'appelante,
+  // absent de l'appli) : une ligne de note, sans recherche. Il n'a pas de date
+  // de report chez nous ; c'est le suivi ligne par ligne qui l'empêche de
+  // repartir une fois reporté (voir lignesSuivies). Nom et prénom : ceux de la
+  // fiche doublon, puisque c'est la même personne.
+  for (const x of db.prepare(`SELECT d.*, c.nom, c.prenom FROM acq_doublons d JOIN acq_contacts c ON c.id_contact = d.id_contact
+      WHERE d.annule_le IS NULL AND d.non_retrouve = 0 AND d.id_contact_garde IS NULL AND d.numero_saisi IS NOT NULL AND d.le <= ?
+        AND NOT EXISTS (SELECT 1 FROM acq_contacts g WHERE g.id_contact = d.numero_saisi) ORDER BY d.id`).all(jusquA))
+    lignes.push({ ...Object.fromEntries(COLONNES.map(k => [k, ''])), id_contact: x.numero_saisi, nom: x.nom || '', prenom: x.prenom || '',
+      agent: x.madame_fichier || '', date_note: jj(x.le), type_note: TYPE_NOTE, jusqu_a: jusquA,
+      commentaire: `${PREFIXE} Doublon repéré : le contact n° ${x.id_contact}${identite(x) ? ` (${identite(x)})` : ''} est la même personne, ses recherches ont été archivées.` });
   return lignes;
 }
 
@@ -407,6 +491,15 @@ function lignesSuivies(jusquA, { enregistrer = false } = {}) {
       if (cr.enEchec) enEchec.push(vue(c, cr.enEchec));
       if (cr.arretee) arretees.push(vue(c, cr.arretee));
     }
+  }
+  // Les contacts gardés d'un doublon qui ne sont pas dans l'appli : leur ligne
+  // de note sort une fois, puis plus jamais dès qu'elle est revenue reportée.
+  const connus = new Set(db.prepare('SELECT id_contact FROM acq_contacts').all().map(x => x.id_contact));
+  for (const [id, ls] of fraiches) {
+    if (connus.has(id)) continue;
+    const c = { id_contact: id, nom: ls[0].nom, prenom: ls[0].prenom };
+    const r = L.preparerLot('ACQ', id, '', ls.map(decrire), { enregistrer, figeable: true });
+    lignes.push(...r.emises); enEchec.push(...r.enEchec.map(x => vue(c, x))); arretees.push(...r.arretees.map(x => vue(c, x)));
   }
   return { lignes, retenues, enEchec, arretees };
 }

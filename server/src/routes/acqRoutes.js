@@ -14,6 +14,7 @@ const M = require('../utils/acqModelo');
 const L = require('../utils/modeloLignes');
 const { journaliser } = require('../utils/journal');
 const { cleTel } = require('../blocs');
+const D = require('../utils/acqDoublons');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -144,7 +145,8 @@ router.get('/accueil', acces, (req, res) => {
     a_appeler: f.file.length, rappels_dus: f.groupes.rappels, en_attente: f.groupes.en_attente, prochain_retour: f.prochain_retour,
     contacts: n(`SELECT COUNT(*) n FROM acq_contacts c WHERE ${where} AND c.exclu IS NULL`),
     projets: n(`SELECT COUNT(*) n FROM acq_fiches x JOIN acq_contacts c ON c.id_contact = x.id_contact WHERE ${where} AND c.exclu IS NULL AND COALESCE(x.type_recherche,'') <> 'Location'`),
-    jamais_appeles: n(`SELECT COUNT(*) n FROM acq_contacts c WHERE ${where} AND c.exclu IS NULL AND NOT EXISTS (SELECT 1 FROM acq_appels a WHERE a.id_contact = c.id_contact)`),
+    // (Une fiche marquée doublon sans avoir été appelée n'est plus « à appeler ».)
+    jamais_appeles: n(`SELECT COUNT(*) n FROM acq_contacts c WHERE ${where} AND c.exclu IS NULL AND COALESCE(c.statut, '') <> 'DOUBLON' AND NOT EXISTS (SELECT 1 FROM acq_appels a WHERE a.id_contact = c.id_contact)`),
     joints: n(`SELECT COUNT(DISTINCT a.id_contact) n FROM acq_appels a JOIN acq_contacts c ON c.id_contact = a.id_contact WHERE ${where} AND a.issue = 'JOINT'`),
     requalifies: n(`SELECT COUNT(*) n FROM acq_contacts c WHERE ${where} AND c.statut = 'REQUALIFIE'`),
     projets_gardes: n(`SELECT COUNT(*) n FROM acq_fiches x JOIN acq_contacts c ON c.id_contact = x.id_contact WHERE ${where} AND x.decision = 'GARDER'`),
@@ -205,6 +207,9 @@ router.get('/contacts/:id', acces, (req, res) => {
     courtage: require('../utils/acqCourtage').retour(c.id_contact),
     // Aussi dans la Mission Estimés : ce que Chrystelle en sait (lecture seule).
     estimes: require('../utils/acqEstimes').pourContact(c),
+    // Marquée doublon : de qui, par qui, quand (l'écran le dit et n'enregistre plus rien).
+    // (La clé n'existe que pour une fiche marquée doublon : la réponse des autres ne change pas.)
+    ...(() => { const x = D.actif(c.id_contact); return x ? { doublon: { motif: D.motif(x), note: x.note, par: x.madame_fichier, le: x.le } } : {}; })(),
     conseil_tentative: prochainSansRep >= 4 ? 'Quatrième tentative : envoyez un SMS ou un mail si pas de réponse.'
       : prochainSansRep === 3 ? 'Troisième tentative : laissez un message sur le répondeur.' : null,
   });
@@ -225,6 +230,7 @@ router.post('/contacts/:id/tentative', acces, (req, res) => {
   const issue = canal === 'APPEL' ? b.issue : 'PAS_DE_REPONSE';
   if (!['PAS_DE_REPONSE', 'REPONDEUR', 'FAUX_NUMERO'].includes(issue)) return res.status(400).json({ error: 'Issue invalide' });
   if (typeof b.cle === 'string' && b.cle) { const deja = db.prepare('SELECT id FROM acq_appels WHERE cle = ?').get(b.cle); if (deja) return res.json({ id: deja.id, deja: true }); }
+  if (c.statut === 'DOUBLON') return res.status(409).json({ error: 'Cette fiche est marquée doublon. À remettre dans la file côté administration avant d’enregistrer un appel.' });
   if (canal === 'MAIL') {
     // Un mail n'est pas un appel : ni plage, ni plafond. Mais pas de mail à
     // qui n'en veut pas, ni à qui a demandé à ne plus être contacté.
@@ -269,6 +275,7 @@ router.post('/contacts/:id/cloture', acces, (req, res) => {
   const c = chargerContact(req, res); if (!c) return;
   const b = req.body || {};
   if (typeof b.cle === 'string' && b.cle) { const deja = db.prepare('SELECT id FROM acq_appels WHERE cle = ?').get(b.cle); if (deja) return res.json({ id: deja.id, deja: true }); }
+  if (c.statut === 'DOUBLON') return res.status(409).json({ error: 'Cette fiche est marquée doublon. À remettre dans la file côté administration avant d’enregistrer un appel.' });
   const statut = b.statut_final;
   const notes = typeof b.notes === 'string' && b.notes.trim() ? b.notes.trim().slice(0, 4000) : null;
   const cleAppel = typeof b.cle === 'string' ? b.cle.slice(0, 200) : null;
@@ -456,6 +463,28 @@ router.post('/contacts/:id/cloture', acces, (req, res) => {
   res.status(201).json({ id, statut, courtage, nouveaux_projets: creees });
 });
 
+// --- Doublon : la fiche ouverte est la même personne qu'un autre contact ----
+// (09/12/2026.) L'appelante cherche le contact que l'on garde, le choisit et
+// valide : aucune validation de l'administration. Ce n'est pas un appel, rien
+// n'est écrit dans acq_appels. La recherche porte sur TOUS les contacts de la
+// mission (ceux des autres appelantes et ceux sortis de la file compris) : un
+// doublon se cache justement là où on ne regarde pas. Voir utils/acqDoublons.js.
+// (En POST : le texte cherché est un nom ou un téléphone, il n'a rien à faire
+// dans une adresse, que les journaux du serveur gardent.)
+router.post('/contacts/:id/doublon/recherche', acces, (req, res) => {
+  const c = chargerContact(req, res); if (!c) return;
+  const base = D.tous();
+  const q = typeof req.body?.q === 'string' ? req.body.q.trim().slice(0, 100) : '';
+  res.json({ memes: D.memesCoordonnees(c, base), ...(q ? D.chercher(q, c.id_contact, base) : { resultats: [], trop: false, court: false }), max: D.MAX_RESULTATS });
+});
+router.post('/contacts/:id/doublon', acces, (req, res) => {
+  const c = chargerContact(req, res); if (!c) return;
+  const r = D.valider(c, req.body, req.moi);
+  if (!r.ok) return res.status(r.statut).json({ error: r.error });
+  journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'ACQ_DOUBLON', { details: { id_contact: c.id_contact, garde: r.id_contact_garde, numero_saisi: r.numero_saisi, non_retrouve: r.non_retrouve } });
+  res.status(201).json(r);
+});
+
 // --- Retrouver quelqu'un : un client rappelle, ou on veut rouvrir sa fiche ---
 // Tout le portefeuille, appelé ou non, y compris les fiches hors file (avec
 // leur motif). Comme « Mes contacts » de l'opération anciens clients.
@@ -523,7 +552,7 @@ router.get('/suivi', acces, (req, res) => {
     marine: d.filter(x => x.marine?.proposee).length,
     mandats_proposes: d.filter(x => x.mandat).length,
     mandats_acceptes: d.filter(x => x.mandat?.etat === 'ACCEPTE').length,
-    restants: db.prepare(`SELECT COUNT(*) n FROM acq_contacts c WHERE ${where} AND c.exclu IS NULL
+    restants: db.prepare(`SELECT COUNT(*) n FROM acq_contacts c WHERE ${where} AND c.exclu IS NULL AND COALESCE(c.statut, '') <> 'DOUBLON'
       AND NOT EXISTS (SELECT 1 FROM acq_appels a WHERE a.id_contact = c.id_contact)`).get(...params).n,
   });
 });
@@ -549,7 +578,10 @@ router.get('/admin/contacts', admin, (req, res) => {
       c.suivi_par, c.madame_fichier, c.exclu, c.statut, c.statut_le, c.stop_tel, c.stop_mail, c.modelo_reporte_le,
       (SELECT h.motif FROM acq_hors_mission h WHERE h.id_contact = c.id_contact AND h.leve_le IS NULL) AS sorti_motif,
       ${SQL_COMPTEURS} FROM acq_contacts c ORDER BY c.nom, c.prenom`).all(R.moisCourant());
-  res.json({ contacts: lignes, libelles: I.LIBELLES_EXCLUSION });
+  // Les fiches marquées doublon : « Doublon de … » ou « Doublon, contact non retrouvé ».
+  const doublons = new Map(db.prepare('SELECT * FROM acq_doublons WHERE annule_le IS NULL ORDER BY id').all().map(x => [x.id_contact, x]));
+  res.json({ contacts: lignes.map(l => (doublons.has(l.id_contact) ? { ...l, doublon_motif: D.motif(doublons.get(l.id_contact)), doublon_note: doublons.get(l.id_contact).note,
+    doublon_par: doublons.get(l.id_contact).madame_fichier } : l)), libelles: I.LIBELLES_EXCLUSION });
 });
 
 // Remettre dans la file un contact écarté (un numéro retrouvé, par exemple).
@@ -557,17 +589,30 @@ router.post('/admin/contacts/:id/reintegrer', admin, (req, res) => {
   const b = req.body || {};
   const c = db.prepare('SELECT * FROM acq_contacts WHERE id_contact = ?').get(req.params.id);
   if (!c) return res.status(404).json({ error: 'Contact introuvable' });
-  const sets = ['exclu = NULL', 'exclu_leve = 1'], vals = [];
+  // Une fiche sortie seulement parce qu'elle est marquée doublon n'avait pas de
+  // motif d'exclusion : on ne pose pas « exclusion levée » sur elle.
+  // Un doublon posé sur une fiche en stop téléphone ou en opposition : seul le
+  // doublon se lève, l'exclusion reste (elle ne se lève pas d'ici).
+  const seulDoublon = !!D.actif(c.id_contact) && (c.exclu == null || ['STOP_TEL', 'OPPOSITION'].includes(c.exclu));
+  const sets = seulDoublon ? [] : ['exclu = NULL', 'exclu_leve = 1'], vals = [];
   const tel = typeof b.tel_portable === 'string' ? b.tel_portable.trim() : '';
   if (tel && !cleTel(tel)) return res.status(400).json({ error: 'Numéro illisible.' });
   if (tel) { sets.push('tel_portable = ?'); vals.push(tel); }
   if (c.statut === 'FAUX_NUMERO' && tel) sets.push('statut = NULL');
-  db.prepare(`UPDATE acq_contacts SET ${sets.join(', ')} WHERE id_contact = ?`).run(...vals, c.id_contact);
-  // Une sortie hors mission est levée, pas effacée : sinon le prochain import la reposerait.
-  const leve = db.prepare(`UPDATE acq_hors_mission SET leve_le = datetime('now'), leve_par = ?
-    WHERE id_contact = ? AND leve_le IS NULL`).run(req.moi.nom_complet, c.id_contact);
+  let leve, doublon;
+  db.transaction(() => {
+    if (sets.length) db.prepare(`UPDATE acq_contacts SET ${sets.join(', ')} WHERE id_contact = ?`).run(...vals, c.id_contact);
+    // Une sortie hors mission est levée, pas effacée : sinon le prochain import la reposerait.
+    leve = db.prepare(`UPDATE acq_hors_mission SET leve_le = datetime('now'), leve_par = ?
+      WHERE id_contact = ? AND leve_le IS NULL`).run(req.moi.nom_complet, c.id_contact);
+    // Un doublon est levé de la même façon : le signalement reste, daté, et la
+    // fiche retrouve le statut qu'elle avait avant.
+    doublon = D.annuler(c, req.moi.nom_complet);
+  })();
   if (leve.changes) journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'ACQ_SORTIE_LEVEE', { details: { id_contact: c.id_contact } });
-  res.json({ ok: true });
+  if (doublon) journaliser({ id: req.moi.id, nom_complet: req.moi.nom_complet }, 'ACQ_DOUBLON_LEVE', { details: { id_contact: c.id_contact, deja_parti: doublon.deja_parti } });
+  // `dans_la_file` et `reste` : où est vraiment la fiche après la levée du doublon.
+  res.json({ ok: true, ...(doublon ? { doublon_leve: true, doublon_deja_parti: doublon.deja_parti, dans_la_file: doublon.dans_la_file, reste: doublon.reste } : {}) });
 });
 
 // Ce que donnera la localisation d'une recherche dans Modelo : communes par
@@ -830,8 +875,21 @@ function retourParLigne(req, res, lignes, colonnes, empreinte) {
       const id = txt(l.id_contact);
       if (!id) continue;
       const contact = existe.get(id);
-      if (!contact) { inconnus.add(id); continue; }
       const idl = txt(l.id_ligne), refFichier = txt(l.ref_creation);
+      if (!contact) {
+        // Le contact gardé d'un doublon, connu par son seul numéro Modelo (saisi
+        // par l'appelante) : il n'est pas dans l'appli, mais sa ligne de note a
+        // bien été sortie par nous. Elle est marquée pour elle-même.
+        const suivie = idl ? L.parId(idl) : null;
+        if (!suivie || suivie.mission !== 'ACQ' || suivie.id_ref !== id) { inconnus.add(id); continue; }
+        const c0 = controleLigne(l), n0 = L.noterRetour(suivie, c0.statut, c0.motif_echec);
+        if (n0.effet === 'DEJA_TRAITEE') { dejaTraitees++; continue; }
+        if (n0.effet === 'ARRETEE') arretees.push({ id_ligne: suivie.id_ligne, id_contact: id, motif: n0.ligne.motif });
+        if (c0.statut === 'REPORTE') lignesReportees++;
+        // L'échec se lit aussi dans le résumé (echecs, motifs), comme pour un contact de l'appli.
+        else { lignesEnEchec++; echecs++; motifs.push({ id_contact: id, motif: txt(c0.motif_echec) || null, id_ligne: suivie.id_ligne }); }
+        continue;
+      }
       let ligne = idl ? L.parId(idl) : null;
       // Un identifiant qui n'est pas celui de ce contact ne vaut rien.
       if (ligne && (ligne.mission !== 'ACQ' || ligne.id_ref !== id)) ligne = null;
@@ -1138,7 +1196,11 @@ router.post('/admin/transmettre', admin, (req, res) => {
 // 18/11) : on le signale ici, l'administration tranche avec elles.
 function oppositionsAilleurs() {
   const vues = new Set(db.prepare('SELECT id_contact FROM acq_oppositions_vues').all().map(x => x.id_contact));
-  const opposes = db.prepare("SELECT id_contact, nom, prenom, tel_portable, tel_fixe, statut_le FROM acq_contacts WHERE statut = 'NE_PLUS_CONTACTER'").all()
+  // (Une opposition suivie d'un signalement de doublon reste une opposition :
+  // le statut d'avant est gardé par le signalement en cours.)
+  const opposes = db.prepare(`SELECT c.id_contact, c.nom, c.prenom, c.tel_portable, c.tel_fixe, COALESCE(d.statut_le_avant, c.statut_le) AS statut_le FROM acq_contacts c
+      LEFT JOIN acq_doublons d ON d.id_contact = c.id_contact AND d.annule_le IS NULL AND c.statut = 'DOUBLON'
+    WHERE c.statut = 'NE_PLUS_CONTACTER' OR d.statut_avant = 'NE_PLUS_CONTACTER'`).all()
     .filter(c => !vues.has(c.id_contact));
   if (!opposes.length) return [];
   const estimes = db.prepare("SELECT nom, prenom, telephone, telephone2 FROM contacts WHERE statut NOT IN ('pas_interesse','inactif')").all();
@@ -1180,7 +1242,7 @@ const effacerEssais = (req, res) => {
   const ou = ids.map(() => '?').join(',');
   db.transaction(() => {
     // Les enfants d'abord (clés étrangères), le contact en dernier.
-    for (const table of ['acq_appels', 'acq_modelo_reports', 'acq_transmissions', 'acq_oppositions_vues', 'acq_fiches']) {
+    for (const table of ['acq_appels', 'acq_modelo_reports', 'acq_transmissions', 'acq_oppositions_vues', 'acq_doublons', 'acq_fiches']) {
       db.prepare(`DELETE FROM ${table} WHERE id_contact IN (${ou})`).run(...ids);
     }
     // Leurs lignes de report suivies aussi : un contact d'essai recréé sous le
@@ -1204,7 +1266,8 @@ router.post('/admin/essais/effacer', admin, effacerEssais);
 // recherches, appels et reports partent dans une corbeille, par lot, d'où l'on
 // peut tout remettre. Les scripts et les accès ne sont pas concernés.
 // L'ordre compte : les enfants d'abord à l'aller, les parents d'abord au retour.
-const TABLES_DONNEES = ['acq_appels', 'acq_modelo_reports', 'acq_transmissions', 'acq_oppositions_vues', 'acq_fiches', 'acq_contacts', 'acq_reports', 'acq_telechargements'];
+// (acq_doublons suit les contacts : le statut DOUBLON est sur le contact, la trace doit rester avec lui.)
+const TABLES_DONNEES = ['acq_appels', 'acq_modelo_reports', 'acq_transmissions', 'acq_oppositions_vues', 'acq_doublons', 'acq_fiches', 'acq_contacts', 'acq_reports', 'acq_telechargements'];
 const lotsCorbeille = () => db.prepare(`SELECT lot, MAX(par) AS par, COUNT(*) AS lignes,
     SUM(table_nom = 'acq_contacts') AS contacts, SUM(table_nom = 'acq_fiches') AS fiches, SUM(table_nom = 'acq_appels') AS appels
   FROM acq_corbeille GROUP BY lot ORDER BY lot DESC`).all();

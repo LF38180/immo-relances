@@ -9,8 +9,10 @@ const { db } = require('../database');
 const { cleTel } = require('../blocs');
 
 // Les statuts qui sortent un contact de la file.
+// DOUBLON (09/12/2026) : posé par l'issue « Doublon » de la fiche d'appel, pas
+// par un appel (il n'est donc pas dans STATUTS, que la clôture accepte).
 const STATUTS_FINAUX = ['REQUALIFIE', 'EN_PAUSE', 'ABANDONNE', 'DEJA_ACHETE', 'SANS_REPONSE',
-  'NE_PLUS_CONTACTER', 'ERREUR_IDENTITE', 'DECEDE', 'FAUX_NUMERO'];
+  'NE_PLUS_CONTACTER', 'ERREUR_IDENTITE', 'DECEDE', 'FAUX_NUMERO', 'DOUBLON'];
 const STATUTS = ['REQUALIFIE', 'A_RAPPELER', 'EN_PAUSE', 'ABANDONNE', 'DEJA_ACHETE', 'SANS_REPONSE',
   'NE_PLUS_CONTACTER', 'ERREUR_IDENTITE', 'DECEDE'];
 // Après la quatrième tentative sans réponse, le contact sort de la file

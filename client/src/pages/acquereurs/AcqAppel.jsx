@@ -24,7 +24,7 @@ const FIN_VALIDE = [['ACCORD', 'Oui, accord de principe bancaire'], ['SIMULATION
 // l'issue se choisit en premier, et l'écran ne s'ouvre que sur « Joint ».
 // Troisième valeur : la teinte une fois choisie (vert = joint, rouge = refus).
 const ISSUES = [['JOINT', 'Joint', 'emerald'], ['REPONDEUR', 'Répondeur'], ['PAS_DE_REPONSE', 'Pas de réponse'], ['A_RAPPELER', 'À rappeler'],
-  ['FAUX_NUMERO', 'Faux numéro'], ['ERREUR_IDENTITE', 'Pas la bonne personne'], ['DECEDE', 'Décédé'],
+  ['FAUX_NUMERO', 'Faux numéro'], ['ERREUR_IDENTITE', 'Pas la bonne personne'], ['DOUBLON', 'Doublon'], ['DECEDE', 'Décédé'],
   ['REFUS_FERME', 'Refus — ne plus appeler', 'red'], ['SMS', 'SMS envoyé'], ['MAIL', 'E-mail envoyé']]
 const TENTATIVES = ['REPONDEUR', 'PAS_DE_REPONSE', 'SMS', 'MAIL', 'FAUX_NUMERO']
 // Joint : la suite donnée au projet.
@@ -75,6 +75,109 @@ function manques(p = {}) {
   if (!p.mode_financement) m.push('mode de financement')
   if (!p.financement_valide) m.push('financement validé ou non')
   return m
+}
+
+// --- Issue « Doublon » (09/12/2026) ---------------------------------------
+// La fiche ouverte est la même personne qu'un autre contact. L'agent retrouve
+// ce contact (proposé d'office s'il a le même téléphone ou le même e-mail,
+// sinon par la recherche), le choisit et valide. Rien n'est demandé à
+// l'administration. Tout se passe dans la page.
+const DOUBLON_VIDE = { choix: null, numero: '', non_retrouve: false }
+const TON_ETAT = { FILE: 'text-emerald-800', SORTI: 'text-amber-900', TRAITE: 'text-quai-navy', DOUBLON: 'text-red-700' }
+
+function ContactDoublon({ x, choisi, onChoisir }) {
+  return (
+    <li className={`rounded-lg border p-2.5 ${choisi ? 'border-quai-navy bg-quai-light' : 'border-quai-border bg-white'}`}>
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="flex-1 min-w-[12rem]">
+          <div className="text-sm font-medium text-quai-navy">{x.nom} {x.prenom} <span className="text-[11px] font-normal text-quai-muted">contact n° {x.id_contact}</span></div>
+          <div className="text-xs text-quai-muted break-words">{[x.tel_portable, x.tel_fixe, x.email].filter(Boolean).join(' · ') || 'Sans téléphone ni e-mail'}</div>
+          <div className="text-xs text-quai-muted">{x.suivi_par ? `Suivi dans Modelo par ${x.suivi_par}` : 'Sans consultant dans Modelo'}{x.madame_fichier ? ` · mission : ${x.madame_fichier}` : ''}</div>
+          <div className={`text-xs font-medium mt-0.5 ${TON_ETAT[x.etat?.code] || 'text-quai-muted'}`}>{x.etat?.libelle}</div>
+        </div>
+        <button type="button" className={`${choisi ? 'btn-primary' : 'btn-secondary'} btn-sm disabled:opacity-40`} disabled={!x.choisissable} aria-pressed={choisi}
+          title={x.choisissable ? '' : 'Déjà marqué doublon : choisissez le contact que l’on garde vraiment'} onClick={() => onChoisir(x)}>
+          {choisi ? 'Contact gardé' : 'Garder ce contact'}
+        </button>
+      </div>
+      <ul className="mt-1.5 space-y-0.5">
+        {x.recherches.length === 0 && <li className="text-[11px] text-quai-muted">Aucune recherche.</li>}
+        {x.recherches.map((f, i) => (
+          <li key={f.numero || 'n' + i} className="text-[11px] text-quai-muted">
+            {f.numero ? `Recherche n° ${f.numero}` : 'Nouveau projet, pas encore dans Modelo'} · {f.type_recherche === 'Location' ? 'Location · ' : ''}{f.type_bien || 'type ?'} · {f.secteur || 'secteur ?'} · {[euros(f.budget_min), euros(f.budget_max)].filter(Boolean).join(' à ') || 'budget ?'} · <span className={f.archivee ? '' : 'text-emerald-800'}>{f.archivee ? 'archivée' : 'active'}</span>
+          </li>
+        ))}
+      </ul>
+    </li>
+  )
+}
+
+function PanneauDoublon({ id, demo, valeur, onChange }) {
+  const v = valeur || DOUBLON_VIDE
+  const [memes, setMemes] = useState(null), [q, setQ] = useState(''), [res, setRes] = useState(null), [enCours, setEnCours] = useState(false)
+  const adresse = `/acquereurs/contacts/${id}/doublon/recherche`
+  // D'office : les contacts qui ont le même téléphone ou le même e-mail.
+  useEffect(() => {
+    if (demo) { setMemes([]); return }
+    let vivant = true
+    api.post(adresse, {}).then(r => { if (vivant) setMemes(r.data.memes || []) }).catch(() => { if (vivant) setMemes([]) })
+    return () => { vivant = false }
+  }, [adresse, demo])
+  // La recherche part toute seule, un instant après la dernière frappe.
+  useEffect(() => {
+    const t = q.trim()
+    if (demo || t.length < 2) { setRes(null); setEnCours(false); return }
+    let vivant = true
+    setEnCours(true)
+    const h = setTimeout(() => {
+      api.post(adresse, { q: t }).then(r => { if (vivant) setRes(r.data) }).catch(e => { if (vivant) setRes({ resultats: [], erreur: e.messageLisible || 'Recherche impossible pour le moment.' }) })
+        .finally(() => { if (vivant) setEnCours(false) })
+    }, 300)
+    return () => { vivant = false; clearTimeout(h) }
+  }, [q, adresse, demo])
+  const choisir = (x) => onChange({ ...DOUBLON_VIDE, choix: v.choix?.id_contact === x.id_contact ? null : { id_contact: x.id_contact, nom: x.nom, prenom: x.prenom } })
+  const dejaVus = new Set((memes || []).map(x => x.id_contact))
+  const trouves = (res?.resultats || []).filter(x => !dejaVus.has(x.id_contact))
+  return (
+    <div className="mt-2.5 rounded-lg border border-quai-border bg-quai-light/40 p-2.5 space-y-2.5">
+      <p className="text-sm text-quai-navy">Cette fiche est la même personne qu’un autre contact : retrouvez le contact que l’on garde. La fiche ouverte sortira de votre file, rien n’est effacé.</p>
+      {demo && <p className="text-xs text-quai-muted">Démonstration : la recherche n’est pas disponible ici.</p>}
+      <div>
+        <div className="text-[11px] font-medium text-quai-muted uppercase tracking-wide mb-1">Même téléphone ou même e-mail</div>
+        {memes === null ? <p className="text-xs text-quai-muted animate-pulse">Recherche…</p>
+          : memes.length === 0 ? <p className="text-xs text-quai-muted">Aucun autre contact avec ces coordonnées.</p>
+          : <ul className="space-y-1.5">{memes.map(x => <ContactDoublon key={x.id_contact} x={x} choisi={v.choix?.id_contact === x.id_contact} onChoisir={choisir} />)}</ul>}
+      </div>
+      <div>
+        <label className="block">
+          <span className="text-[11px] font-medium text-quai-muted uppercase tracking-wide">Chercher un contact</span>
+          <input className="input mt-0.5" type="search" value={q} onChange={e => setQ(e.target.value)} disabled={demo}
+            placeholder="Nom, prénom, téléphone, e-mail, numéro Modelo du contact ou de la recherche" />
+        </label>
+        <div aria-live="polite">
+          {q.trim().length === 1 && <p className="text-xs text-quai-muted mt-1">Deux caractères au moins.</p>}
+          {enCours && <p className="text-xs text-quai-muted mt-1 animate-pulse">Recherche…</p>}
+          {res?.erreur && <p className="text-xs text-red-700 mt-1">{res.erreur}</p>}
+          {res && !res.erreur && !enCours && trouves.length === 0 && <p className="text-xs text-quai-muted mt-1">{(res.resultats || []).length ? 'Déjà affiché ci-dessus.' : 'Aucun contact trouvé. Essayez autrement, ou saisissez son numéro Modelo ci-dessous.'}</p>}
+        </div>
+        {trouves.length > 0 && <ul className="space-y-1.5 mt-1.5">{trouves.map(x => <ContactDoublon key={x.id_contact} x={x} choisi={v.choix?.id_contact === x.id_contact} onChoisir={choisir} />)}</ul>}
+        {res?.trop && <p className="text-xs text-quai-muted mt-1">Seuls les {res.max || 20} premiers sont affichés : précisez la recherche.</p>}
+      </div>
+      {v.choix && <p className="text-sm text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">Contact gardé : {v.choix.nom} {v.choix.prenom} (n° {v.choix.id_contact}). Les recherches de la fiche ouverte seront archivées dans Modelo, et une note sera écrite sur les deux contacts.</p>}
+      <div className="border-t border-quai-border pt-2 space-y-2">
+        <label className="block">
+          <span className="text-[11px] text-quai-muted">Le contact n’est pas dans la liste : son numéro de contact Modelo (chiffres seulement)</span>
+          <input className="input max-w-[14rem] mt-0.5 block" inputMode="numeric" value={v.numero || ''} disabled={v.non_retrouve}
+            onChange={e => onChange({ ...DOUBLON_VIDE, numero: e.target.value.replace(/\D/g, '').slice(0, 12) })} />
+        </label>
+        <label className="flex items-center gap-2 text-sm text-quai-navy py-1.5 cursor-pointer">
+          <input type="checkbox" className="w-5 h-5" checked={!!v.non_retrouve} onChange={e => onChange({ ...DOUBLON_VIDE, non_retrouve: e.target.checked })} />
+          Doublon, contact non retrouvé
+        </label>
+        {v.non_retrouve && <p className="text-xs text-amber-900">Rien ne sera archivé dans Modelo : on ne sait pas quelle fiche garder. L’administration verra cette fiche dans sa liste. La note est obligatoire.</p>}
+      </div>
+    </div>
+  )
 }
 
 function Choix({ options, valeur, onChange, petit }) {
@@ -230,6 +333,7 @@ export default function AcqAppel({ id, position, onSuivant, onRetour, onPasser, 
       const c = r.data.contact
       const init = {
         issue: null, rappel_le: '', texte: '', sms_foulee: false, ouverture: null, notes: '', consentement_rappel: false, stop_mail: false, achat: '',
+        doublon: DOUBLON_VIDE,
         coordonnees: {
           tel_portable: { etat: null, avant: c.tel_portable || '', apres: '' },
           tel_fixe: { etat: null, avant: c.tel_fixe || '', apres: '' },
@@ -412,10 +516,28 @@ export default function AcqAppel({ id, position, onSuivant, onRetour, onPasser, 
     } catch (e) { toast.error(e.messageLisible || e.message) } finally { setEnvoi(false) }
   }
 
+  // Doublon : ni appel ni tentative. La fiche sort de la file, le report
+  // Modelo écrit la note et archive ses recherches. Pas de fenêtre de
+  // confirmation : le bandeau au-dessus du bouton dit ce qui va se passer.
+  const validerDoublon = async () => {
+    if (envoi) return
+    const x = s.doublon || DOUBLON_VIDE
+    if (demo) return finDemo('doublon noté')
+    setEnvoi(true)
+    try {
+      await api.post(`/acquereurs/contacts/${id}/doublon`, { ...(x.choix ? { id_contact_garde: x.choix.id_contact } : x.numero ? { numero: x.numero } : { non_retrouve: true }),
+        note: (s.notes || '').trim() || null })
+      effacerBrouillon(id)
+      toast.success(x.non_retrouve ? 'Doublon noté, contact non retrouvé' : 'Doublon enregistré : la fiche sort de la file')
+      onSuivant()
+    } catch (e) { toast.error(e.messageLisible || e.message) } finally { setEnvoi(false) }
+  }
+
   // Un seul bouton en bas : il fait ce que l'issue choisie demande.
   const enregistrer = async () => {
     const i = s.issue
     if (!i) return toast.error('Choisissez l’issue de l’appel.')
+    if (i === 'DOUBLON') return validerDoublon()
     if (TENTATIVES.includes(i)) return tentative(i === 'SMS' || i === 'MAIL' ? 'PAS_DE_REPONSE' : i, i === 'SMS' ? 'SMS' : i === 'MAIL' ? 'MAIL' : 'APPEL')
     if (i === 'REFUS_FERME') return neplus()
     if (i === 'JOINT') return cloturer()
@@ -454,9 +576,13 @@ export default function AcqAppel({ id, position, onSuivant, onRetour, onPasser, 
   const statutAuto = statutDepuisProjets(s)
   const manquesReq = gardees.length ? gardees.flatMap(k => manques(s.fiches[k].projet).map(m => gardees.length > 1 ? `${m} (${nouveauProjet(k) ? 'nouveau projet' : 'recherche ' + k})` : m)) : ['au moins une recherche gardée']
   const tels = [...new Set([c.tel_portable, c.tel_fixe].filter(Boolean))]
+  const dbl = s.doublon || DOUBLON_VIDE
   // Pourquoi le bouton du bas est grisé : dit en clair, juste au-dessus.
   const raison = lecture ? 'Lecture seule : vous regardez l’écran de l’agent. Pour agir sur une fiche, ouvrez-la depuis l’onglet Contacts.'
+    : d.doublon ? `Fiche marquée doublon (${d.doublon.motif}). Pour la reprendre, demandez à l’administration de la remettre dans la file.`
     : !s.issue ? 'Choisissez l’issue de l’appel.'
+    : s.issue === 'DOUBLON' ? (!(dbl.choix || dbl.numero || dbl.non_retrouve) ? 'Doublon : choisissez le contact gardé, saisissez son numéro Modelo, ou cochez « contact non retrouvé ».'
+      : dbl.non_retrouve && !(s.notes || '').trim() ? 'Contact non retrouvé : la note est obligatoire.' : null)
     : bloque && s.issue !== 'MAIL' ? d.blocages[0]
     : joint && !statutChoisi ? 'Il manque : la suite donnée.'
     : joint && statutChoisi === 'REQUALIFIE' && !projetActif ? 'Requalifié : le projet doit être « Actif » sur au moins une recherche gardée.'
@@ -594,6 +720,11 @@ export default function AcqAppel({ id, position, onSuivant, onRetour, onPasser, 
             </ul>
           </details>
         )}
+        {d.doublon && (
+          <div className="mt-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm px-3 py-2.5">
+            Fiche marquée doublon : {d.doublon.motif}{d.doublon.par ? `, par ${d.doublon.par}` : ''}.{d.doublon.note ? ` « ${d.doublon.note} »` : ''} Elle n’est plus dans la file.
+          </div>
+        )}
         {bloque && (
           <div className="mt-2.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2.5 flex gap-2">
             <Icon name="phone-off" size="sm" className="shrink-0 mt-0.5" /><div>{d.blocages.map(b => <div key={b}>{b}</div>)}</div>
@@ -656,7 +787,9 @@ export default function AcqAppel({ id, position, onSuivant, onRetour, onPasser, 
         {s.issue === 'REFUS_FERME' && <p className="text-sm text-red-700 mt-2">La personne sort de votre file et de l’opération anciens clients, et un stop téléphone partira dans Modelo. L’administration est prévenue si elle figure dans une autre mission.</p>}
         {s.issue === 'DECEDE' && <p className="text-sm text-quai-muted mt-2">Toutes ses recherches seront proposées à l’archivage, après validation.</p>}
         {s.issue === 'ERREUR_IDENTITE' && <p className="text-sm text-quai-muted mt-2">La personne sort de la file. Ses recherches ne sont pas archivées : l’administration vérifie la fiche.</p>}
-        {s.issue && s.issue !== 'JOINT' && <Champ label="Note (facultatif)"><textarea className="input min-h-[3rem] mt-0.5" value={s.notes} onChange={e => maj(['notes'], e.target.value)} /></Champ>}
+        {s.issue === 'DOUBLON' && <PanneauDoublon id={id} demo={demo} valeur={s.doublon} onChange={v => maj(['doublon'], v)} />}
+        {s.issue === 'DOUBLON' && remplie && <p className="text-sm text-amber-800 mt-2">La fiche est remplie : ce qui a été saisi pendant l’appel ne sera pas gardé avec un doublon.</p>}
+        {s.issue && s.issue !== 'JOINT' && <Champ label={s.issue !== 'DOUBLON' ? 'Note (facultatif)' : dbl.non_retrouve ? 'Note (obligatoire : ce que vous savez de l’autre fiche)' : 'Note (facultatif, elle part dans la note Modelo)'}><textarea className="input min-h-[3rem] mt-0.5" value={s.notes} onChange={e => maj(['notes'], e.target.value)} /></Champ>}
       </div>
       )}
 
@@ -979,7 +1112,7 @@ export default function AcqAppel({ id, position, onSuivant, onRetour, onPasser, 
           <div className="flex gap-2">
             <button className="btn-secondary" onClick={onPasser || onRetour}>{onPasser ? 'Passer' : 'Retour'}</button>
             <button className="btn-primary flex-1 min-h-[2.75rem]" disabled={envoi || !!raison} onClick={enregistrer}>
-              {envoi ? 'Enregistrement…' : lecture ? 'Lecture seule' : 'Enregistrer et suivant'}
+              {envoi ? 'Enregistrement…' : lecture ? 'Lecture seule' : s.issue === 'DOUBLON' ? 'Valider le doublon' : 'Enregistrer et suivant'}
             </button>
           </div>
         </div>
