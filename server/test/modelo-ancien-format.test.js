@@ -21,6 +21,9 @@
 //    seconde du fichier passée (aucun appel ne peut plus tomber entre deux
 //    fichiers). Rien ne change dans les réponses : cet écart ne se voit pas
 //    ici, il est essayé dans modelo-lignes.test.js.
+// 3. Le suivi des acquéreurs (17/12/2026) rend deux chiffres de plus,
+//    `marine_accords` et `marine_envoyes`. Eux seuls sont retirés avant de
+//    comparer ; ils sont essayés dans acq-courtage.test.js.
 // Tout le reste doit être identique, vues de la conseillère et du manager comprises.
 const path = require('path'), fs = require('fs'), os = require('os');
 const { execFileSync } = require('child_process');
@@ -62,7 +65,9 @@ t('autant d’étapes des deux côtés', () => { if (avant.etapes.length !== apr
 // L'état du report et l'accueil ont des rubriques de plus dans le nouveau code
 // (lignes suivies, décisions à prendre) : tout ce qui existait avant est comparé.
 const commun = (ancien, nouveau) => (/^(état du report|accueil)/.test(ancien[0]) && nouveau && typeof nouveau === 'object'
-  ? Object.fromEntries(Object.keys(ancien[1]).map(k => [k, nouveau[k]])) : nouveau);
+  ? Object.fromEntries(Object.keys(ancien[1]).map(k => [k, nouveau[k]]))
+  : / \/acquereurs\/suivi /.test(ancien[0]) && nouveau?.corps ? { ...nouveau, corps: sansAjouts(nouveau.corps) } : nouveau);
+const sansAjouts = ({ marine_accords, marine_envoyes, ...reste }) => reste;
 avant.etapes.forEach(([nom, valeur], i) => t(nom, () => {
   const a = JSON.stringify(valeur), b = JSON.stringify(commun([nom, valeur], (apres.etapes[i] || [])[1]));
   if ((apres.etapes[i] || [])[0] !== nom) throw new Error(`étape différente : ${(apres.etapes[i] || [])[0]}`);

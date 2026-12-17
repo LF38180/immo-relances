@@ -68,7 +68,9 @@ export default function AcqSuivi({ onVoir }) {
             <Chiffre valeur={d.requalifies} libelle="requalifiés" icon="check-circle-2" onClick={voir('REQUALIFIE')} />
             <Chiffre valeur={d.vendeurs} libelle="vendeurs repérés" icon="tag" onClick={voir('vendeurs')} />
             <Chiffre valeur={d.estimations_acceptees} libelle={`estimations calées (${d.estimations_proposees} proposées)`} icon="calendar-check" onClick={voir('est_acc')} />
-            <Chiffre valeur={d.marine} libelle="rendez-vous courtage proposés" icon="users" onClick={voir('marine')} />
+            <Chiffre valeur={`${d.marine_accords ?? 0} / ${d.marine}`} libelle="rendez-vous courtage acceptés / proposés" icon="check-circle-2" onClick={voir('marine_ok')}
+              detail={d.marine ? `${Math.round(((d.marine_accords ?? 0) / d.marine) * 100)} % d’accords` : null} />
+            <Chiffre valeur={d.marine_envoyes} libelle="dossiers envoyés à Marine" icon="arrow-right" onClick={voir('marine_env')} />
             <Chiffre valeur={d.mandats_acceptes} libelle={`mandats de recherche acceptés (${d.mandats_proposes} proposés)`} icon="file-check" onClick={voir('mandat_ok')} />
             <Chiffre valeur={d.archives} libelle="archivés (abandon, déjà acheté, ne plus contacter)" icon="file-check" />
             <Chiffre valeur={d.restants} libelle="jamais appelés, au total" icon="phone-off" onClick={voir('jamais')} />

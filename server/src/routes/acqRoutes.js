@@ -550,6 +550,12 @@ router.get('/suivi', acces, (req, res) => {
     estimations_proposees: d.filter(x => x.vendre?.estimation_proposee).length,
     estimations_acceptees: d.filter(x => x.vendre?.estimation_acceptee).length,
     marine: d.filter(x => x.marine?.proposee).length,
+    // Accords : parmi les personnes à qui le rendez-vous a été proposé sur la
+    // période. Envoyés : les fiches parties chez Marine sur la période (à leur
+    // date d'envoi), même règle que « Chez Marine » sur l'accueil.
+    marine_accords: d.filter(x => x.marine?.proposee && x.marine?.accord).length,
+    marine_envoyes: db.prepare(`SELECT COUNT(DISTINCT t.id_contact) n FROM acq_transmissions t JOIN acq_contacts c ON c.id_contact = t.id_contact
+      WHERE t.type = 'MARINE' AND t.courtage_fiche_id IS NOT NULL AND date(t.le, 'localtime') >= ? AND ${where}`).get(debut, ...params).n,
     mandats_proposes: d.filter(x => x.mandat).length,
     mandats_acceptes: d.filter(x => x.mandat?.etat === 'ACCEPTE').length,
     restants: db.prepare(`SELECT COUNT(*) n FROM acq_contacts c WHERE ${where} AND c.exclu IS NULL AND COALESCE(c.statut, '') <> 'DOUBLON'
@@ -667,8 +673,14 @@ router.get('/admin/listing', admin, (req, res) => {
       (SELECT GROUP_CONCAT(DISTINCT f.type_bien) FROM acq_fiches f WHERE f.id_contact = c.id_contact) AS types_bien,
       EXISTS (SELECT 1 FROM acq_appels a WHERE a.id_contact = c.id_contact AND a.horodatage > COALESCE(c.modelo_reporte_le, '')) AS a_reporter
     FROM acq_contacts c ORDER BY c.nom, c.prenom`).all(R.moisCourant());
+  // Le courtage se lit sur tous les appels de la personne : l'écran d'appel
+  // repart de zéro à chaque fois, un accord donné plus tôt reste un accord.
+  const courtage = new Map();
+  for (const a of db.prepare('SELECT id_contact, details FROM acq_appels WHERE details IS NOT NULL AND statut_final IS NOT NULL ORDER BY horodatage').all())
+    courtage.set(a.id_contact, { ...courtage.get(a.id_contact), ...(json(a.details)?.marine || {}) });
+  const envoyes = new Set(db.prepare("SELECT id_contact FROM acq_transmissions WHERE type = 'MARINE' AND courtage_fiche_id IS NOT NULL").all().map(x => x.id_contact));
   res.json({ libelles: I.LIBELLES_EXCLUSION, contacts: lignes.map(l => {
-    const d = json(l.details_fin) || {};
+    const d = json(l.details_fin) || {}, marine = courtage.get(l.id_contact) || {};
     return { id_contact: l.id_contact, civilite: l.civilite, nom: l.nom, prenom: l.prenom, tel_portable: l.tel_portable,
       tel_fixe: l.tel_fixe, email: l.email, commune: l.commune, madame_fichier: l.madame_fichier, source: l.source,
       statut: l.statut, statut_le: l.statut_le, rappel_le: l.rappel_le, exclu: l.exclu, stop_tel: l.stop_tel, stop_mail: l.stop_mail,
@@ -677,7 +689,8 @@ router.get('/admin/listing', admin, (req, res) => {
       appels: l.appels_total, appels_ce_mois: l.appels_ce_mois, dernier_appel_le: l.dernier_appel_le, derniere_issue: l.derniere_issue,
       vendeur: d.vendre?.doit_vendre === 'OUI' ? 1 : 0, estimation_proposee: d.vendre?.estimation_proposee ? 1 : 0,
       estimation_acceptee: d.vendre?.estimation_acceptee ? 1 : 0, date_rdv_estimation: d.vendre?.date_rdv_estimation || null,
-      marine_proposee: d.marine?.proposee ? 1 : 0, marine_accord: d.marine?.accord ? 1 : 0,
+      marine_proposee: marine.proposee ? 1 : 0, marine_accord: marine.proposee && marine.accord ? 1 : 0,
+      marine_envoyee: envoyes.has(l.id_contact) ? 1 : 0,
       mandat: d.mandat?.etat || null, mandat_type: d.mandat?.type || null,
       consentement_rappel: l.consentement_rappel, modelo_reporte_le: l.modelo_reporte_le, a_reporter: l.a_reporter ? 1 : 0 };
   }) });

@@ -115,6 +115,29 @@ const clore = (idc, idf, marine, extra = {}) => req('l@t.fr', 'POST', `/acquereu
   t('un dossier gagné compte en abouti', () => { eq(cm.aboutis, 1); eq(cm.en_cours, 0); });
   db.prepare("UPDATE courtage_fiches SET statut = 'simulation_faite' WHERE id = ?").run(f41.id);
 
+  console.log('\nsuivi : proposés, acceptés, envoyés');
+  const contactsDe = (corps, cle) => corps.contacts.filter(c => c[cle]).map(c => c.id_contact).join(',');
+  const propose = (d) => d.filter(x => x.marine && x.marine.proposee);
+  const parPersonne = new Map();
+  for (const a of db.prepare('SELECT id_contact, details FROM acq_appels WHERE details IS NOT NULL AND statut_final IS NOT NULL').all())
+    parPersonne.set(a.id_contact, { marine: { ...(parPersonne.get(a.id_contact)?.marine || {}), ...(JSON.parse(a.details).marine || {}) } });
+  const attendus = propose([...parPersonne.values()]);
+  r = await req('l@t.fr', 'GET', '/acquereurs/suivi');
+  t('les accords se comptent parmi les proposés', () => { eq(r.corps.marine, attendus.length); eq(r.corps.marine_accords, attendus.filter(x => x.marine.accord).length);
+    eq(r.corps.marine_accords < r.corps.marine, true); });
+  t('envoyés : seulement les fiches vraiment parties (41 et 42, pas la liste noire ni l’accord en attente)', () => eq(r.corps.marine_envoyes, 2));
+  r = await req('l@t.fr', 'GET', '/acquereurs/suivi?debut=2099-01-01');
+  t('hors de la période : rien', () => { eq(r.corps.marine, 0); eq(r.corps.marine_accords, 0); eq(r.corps.marine_envoyes, 0); });
+  r = await req('adm@t.fr', 'GET', '/acquereurs/admin/listing');
+  t('la liste de l’admin distingue envoyés, acceptés et proposés', () => { eq(contactsDe(r.corps, 'marine_envoyee'), '41,42');
+    eq(contactsDe(r.corps, 'marine_accord').split(',').includes('43'), true); eq(contactsDe(r.corps, 'marine_accord').split(',').includes('44'), false);
+    eq(contactsDe(r.corps, 'marine_proposee').split(',').includes('44'), true); });
+
+  const plusTard = db.prepare("INSERT INTO acq_appels (id_contact, madame_fichier, issue, statut_final, horodatage, details) VALUES ('42', 'Lila Essai', 'JOINT', 'REQUALIFIE', datetime('now', '+1 minute'), '{\"marine\":{}}')").run().lastInsertRowid;
+  r = await req('adm@t.fr', 'GET', '/acquereurs/admin/listing');
+  t('un accord donné plus tôt reste compté après un nouvel appel', () => eq(contactsDe(r.corps, 'marine_accord').split(',').includes('42'), true));
+  db.prepare('DELETE FROM acq_appels WHERE id = ?').run(plusTard);
+
   console.log('\nespace admin');
   r = await req('adm@t.fr', 'GET', '/acquereurs/admin/transmettre');
   const M41 = r.corps.marine.find(x => x.id_contact === '41'), M45 = r.corps.marine.find(x => x.id_contact === '45'), M43 = r.corps.marine.find(x => x.id_contact === '43');
