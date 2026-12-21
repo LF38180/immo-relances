@@ -16,7 +16,7 @@ const avecGrenoble = (s) => String(s || '').split(',').some(x => x.normalize('NF
 // reçoit une décision (garder, fusionner, archiver) avant de passer au suivant.
 
 const NIVEAUX = [['', '—'], ['INDISPENSABLE', 'Indispensable'], ['IMPORTANT', 'Important'], ['OPTIONNEL', 'Optionnel'], ['REDHIBITOIRE', 'Rédhibitoire']]
-const CRITERES = ['Surface du séjour', 'Balcon', 'Terrasse', 'Jardin', 'Ascenseur', 'Dernier étage', 'Cave', 'Sous-sol', 'Piscine', 'État intérieur', 'Chauffage', 'Accès PMR']
+const CRITERES = ['Surface du séjour', 'Balcon', 'Terrasse', 'Jardin', 'Ascenseur', 'Dernier étage', 'Cave', 'Garage', 'Sous-sol', 'Piscine', 'État intérieur', 'Chauffage', 'Accès PMR']
 const DEPUIS_MODELO = { jardin: 'Jardin', ascenseur: 'Ascenseur', piscine: 'Piscine', pmr: 'Accès PMR', dernier_etage: 'Dernier étage', balcon: 'Balcon', terrasse: 'Terrasse', cave: 'Cave' }
 const AVEC_VALEUR = ['Surface du séjour', 'État intérieur', 'Chauffage']
 const FIN_VALIDE = [['ACCORD', 'Oui, accord de principe bancaire'], ['SIMULATION', 'Oui, simulation faite'], ['COMPTANT', 'Oui, achat comptant'], ['EN_COURS', 'En cours'], ['NON', 'Non, rien de fait']]
@@ -354,8 +354,12 @@ export default function AcqAppel({ id, position, onSuivant, onRetour, onPasser, 
       if (b && b._id === id) {
         // Le brouillon est remis d'aplomb avec les fiches d'aujourd'hui : un
         // réimport a pu en ajouter une (ou en retirer) depuis qu'il a été écrit.
-        const fiches = { ...Object.fromEntries(r.data.fiches.map(f => [f.id_fiche, b.fiches?.[f.id_fiche] || ficheVierge(f)])),
-          ...Object.fromEntries(Object.entries(b.fiches || {}).filter(([k, f]) => estNouveau(k) && f?.nouveau)) }
+        // Un brouillon écrit avant l'ajout d'un critère à la liste (« Garage »,
+        // 21/12) le reçoit ici, à sa place, sans rien perdre de ce qui est saisi.
+        const aJour = (f) => (Array.isArray(f?.projet?.criteres)
+          ? { ...f, projet: { ...f.projet, criteres: CRITERES.map(k => f.projet.criteres.find(x => x.critere === k) || { critere: k, valeur: '', niveau: '' }) } } : f)
+        const fiches = { ...Object.fromEntries(r.data.fiches.map(f => [f.id_fiche, aJour(b.fiches?.[f.id_fiche]) || ficheVierge(f)])),
+          ...Object.fromEntries(Object.entries(b.fiches || {}).filter(([k, f]) => estNouveau(k) && f?.nouveau).map(([k, f]) => [k, aJour(f)])) }
         // La clé d'envoi suit le brouillon : après un rechargement de page, un
         // appel déjà parti n'est pas enregistré une seconde fois.
         if (b._cle) cle.current = b._cle
